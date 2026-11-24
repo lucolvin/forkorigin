@@ -127,6 +127,13 @@ jobs:
       - name: Verify
         if: steps.guard.outputs.ready == 'true'
         run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 https://forkorigin.dev/health || true)
-          echo "forkorigin.dev/health -> $code"
-          test "$code" = "200"
+          # Poll — containers need a few seconds to start and the tunnel
+          # upstream to re-establish after a recreate.
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 https://forkorigin.dev/health || true)
+            echo "attempt $i: forkorigin.dev/health -> $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 4
+          done
+          echo "health check did not reach 200" >&2
+          exit 1
