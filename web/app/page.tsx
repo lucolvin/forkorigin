@@ -1,0 +1,120 @@
+import Link from "next/link";
+import { displayLicense, getRecent, getStats } from "@/lib/api";
+import { PAGE_SIZE, totalPages } from "@/lib/client-api";
+import { Pagination } from "@/components/Pagination";
+import { StarsBadge } from "@/components/StarsBadge";
+
+export const dynamic = "force-dynamic";
+
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: { page?: string };
+}) {
+  const page = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
+
+  const [stats, recent] = await Promise.all([
+    getStats().catch(() => ({
+      repo_count: 0,
+      license_event_count: 0,
+      recent_changes: 0,
+    })),
+    getRecent(PAGE_SIZE, page).catch(() => ({
+      items: [],
+      total: 0,
+      page: 1,
+      limit: PAGE_SIZE,
+    })),
+  ]);
+
+  const pages = totalPages(recent.total);
+
+  return (
+    <>
+      <section className="stats-row">
+        <div className="stat-card">
+          <div className="value">{stats.repo_count}</div>
+          <div className="label">Repositories</div>
+        </div>
+        <div className="stat-card">
+          <div className="value">{stats.license_event_count}</div>
+          <div className="label">License events</div>
+        </div>
+        <div className="stat-card">
+          <div className="value">{stats.recent_changes}</div>
+          <div className="label">Changes (30d)</div>
+        </div>
+      </section>
+
+      <section className="hero">
+        <h1>OSS license history directory</h1>
+        <p>Track how open-source projects change their declared license over time.</p>
+
+        <div className="hero-actions">
+          <Link href="/search" className="hero-button">
+            Search all sources
+          </Link>
+        </div>
+
+        <div className="chips">
+          {["MIT", "Apache-2.0", "GPL-3.0", "BSD-3-Clause", "ISC"].map((id) => (
+            <Link key={id} href={`/licenses/${id}`} className="chip">
+              {id}
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <section className="home-recent">
+        <div className="section-header">
+          <div>
+            <h2>Recent license changes</h2>
+            <p className="section-subtitle">
+              A firehose of the newest detected license events across tracked projects.
+            </p>
+            {recent.total > 0 && (
+              <div className="search-summary">
+                {recent.total} total · showing{" "}
+                {(recent.page - 1) * PAGE_SIZE + 1}-
+                {Math.min(recent.page * PAGE_SIZE, recent.total)}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {recent.items?.length ? (
+          <>
+            <ul className="repo-list">
+              {recent.items.map(({ repo, event }) => (
+                <li key={event.id} className="repo-item">
+                  <h3>
+                    <Link href={`/repos/${repo.forge}/${repo.owner}/${repo.name}`}>
+                      {repo.owner}/{repo.name}
+                    </Link>
+                  </h3>
+                  <div className="repo-meta">
+                    <span className="badge">{repo.forge}</span>
+                    <StarsBadge stars={repo.stars} />
+                    <span className="badge">
+                      {displayLicense(event.spdx_id, event.matched_license)}
+                    </span>
+                    {" · "}
+                    {new Date(event.committed_at).toLocaleString()}
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            <Pagination
+              page={recent.page}
+              totalPages={pages}
+              hrefBase="/"
+            />
+          </>
+        ) : (
+          <p className="empty">No recent changes yet.</p>
+        )}
+      </section>
+    </>
+  );
+}

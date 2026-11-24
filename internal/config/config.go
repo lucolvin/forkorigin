@@ -1,0 +1,60 @@
+package config
+
+import (
+	"os"
+	"strconv"
+	"time"
+)
+
+type Config struct {
+	DatabaseURL        string
+	RedisURL           string
+	GitHubToken        string
+	LicenseeURL        string
+	ScanInterval       time.Duration
+	RescanTTLDays      int
+	SeedsPath          string
+	WorkerConcurrency  int
+	CloneDir           string
+	APIAddr            string
+}
+
+func Load() Config {
+	return Config{
+		DatabaseURL:       env("DATABASE_URL", "postgres://forkorigin:forkorigin@localhost:5432/forkorigin?sslmode=disable"),
+		RedisURL:          env("REDIS_URL", "redis://localhost:6379/0"),
+		GitHubToken:       env("GITHUB_TOKEN", ""),
+		LicenseeURL:       env("LICENSEE_URL", "http://localhost:3000"),
+		ScanInterval:      envDuration("SCAN_INTERVAL", 6*time.Hour),
+		RescanTTLDays:     envInt("RESCAN_TTL_DAYS", 7),
+		SeedsPath:         env("SEEDS_PATH", "seeds/curated.yaml"),
+		WorkerConcurrency: envInt("WORKER_CONCURRENCY", 2),
+		CloneDir:          env("CLONE_DIR", "/tmp/clones"),
+		APIAddr:           env("API_ADDR", ":8080"),
+	}
+}
+
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return fallback
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	if v := os.Getenv(key); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return fallback
+}

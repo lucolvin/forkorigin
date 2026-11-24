@@ -1,0 +1,14 @@
+FROM ruby:3.3-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git curl build-essential cmake pkg-config libyaml-dev ruby-dev \
+    && gem install licensee webrick \
+    && apt-get purge -y build-essential cmake pkg-config libyaml-dev \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY deploy/licensee-server.rb /app/server.rb
+
+EXPOSE 3000
+CMD ["ruby", "/app/server.rb"]

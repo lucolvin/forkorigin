@@ -1,0 +1,499 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Repo struct {
+	ID             uuid.UUID  `json:"id"`
+	Forge          string     `json:"forge"`
+	Owner          string     `json:"owner"`
+	Name           string     `json:"name"`
+	CloneURL       string     `json:"clone_url"`
+	DefaultBranch  string     `json:"default_branch"`
+	LastScannedAt  *time.Time `json:"last_scanned_at,omitempty"`
+	ScanStatus     string     `json:"scan_status"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+	CurrentSPDX    string     `json:"current_spdx,omitempty"`
+	CurrentLicense string     `json:"current_license,omitempty"`
+	Stars          *int       `json:"stars,omitempty"`
+}
+
+type LicenseEvent struct {
+	ID              uuid.UUID `json:"id"`
+	RepoID          uuid.UUID `json:"repo_id"`
+	CommitSHA       string    `json:"commit_sha"`
+	CommittedAt     time.Time `json:"committed_at"`
+	AuthorName      string    `json:"author_name"`
+	LicensePath     string    `json:"license_path"`
+	ContentSHA256   string    `json:"content_sha256"`
+	SPDXID          string    `json:"spdx_id"`
+	Confidence      float32   `json:"confidence"`
+	MatchedLicense  string    `json:"matched_license"`
+	IsRename        bool      `json:"is_rename"`
+}
+
+type ScanRun struct {
+	ID         uuid.UUID  `json:"id"`
+	RepoID     uuid.UUID  `json:"repo_id"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Status     string     `json:"status"`
+	Error      *string    `json:"error,omitempty"`
+}
+
+type Stats struct {
+	RepoCount         int `json:"repo_count"`
+	LicenseEventCount int `json:"license_event_count"`
+	RecentChanges     int `json:"recent_changes"`
+}
+
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+func New(ctx context.Context, databaseURL string) (*Store, error) {
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("connect db: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		return nil, fmt.Errorf("ping db: %w", err)
+	}
+	return &Store{pool: pool}, nil
+}
+
+func (s *Store) Close() {
+	s.pool.Close()
+}
+
+func (s *Store) UpsertRepo(ctx context.Context, forge, owner, name, cloneURL, defaultBranch string, stars *int) (Repo, error) {
+	var starsArg sql.NullInt32
+	if stars != nil {
+		starsArg = sql.NullInt32{Int32: int32(*stars), Valid: true}
+	}
+	const q = `
+		INSERT INTO repos (forge, owner, name, clone_url, default_branch, stars)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (forge, owner, name) DO UPDATE SET
+			clone_url = EXCLUDED.clone_url,
+			default_branch = EXCLUDED.default_branch,
+			stars = COALESCE(EXCLUDED.stars, repos.stars),
+			updated_at = NOW()
+		RETURNING id, forge, owner, name, clone_url, default_branch, last_scanned_at, scan_status, stars, created_at, updated_at
+	`
+	var r Repo
+	var starsCol sql.NullInt32
+	err := s.pool.QueryRow(ctx, q, forge, owner, name, cloneURL, defaultBranch, starsArg).Scan(
+		&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
+		&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+	)
+	r.Stars = intPtrFromNull(starsCol)
+	return r, err
+}
+
+func (s *Store) GetRepo(ctx context.Context, forge, owner, name string) (Repo, error) {
+	const q = `
+		SELECT r.id, r.forge, r.owner, r.name, r.clone_url, r.default_branch,
+		       r.last_scanned_at, r.scan_status, r.stars, r.created_at, r.updated_at,
+		       COALESCE(le.spdx_id, ''), COALESCE(le.matched_license, '')
+		FROM repos r
+		LEFT JOIN LATERAL (
+			SELECT spdx_id, matched_license
+			FROM license_events
+			WHERE repo_id = r.id
+			ORDER BY committed_at DESC
+			LIMIT 1
+		) le ON true
+		WHERE r.forge = $1 AND r.owner = $2 AND r.name = $3
+	`
+	var r Repo
+	var starsCol sql.NullInt32
+	err := s.pool.QueryRow(ctx, q, forge, owner, name).Scan(
+		&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
+		&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+		&r.CurrentSPDX, &r.CurrentLicense,
+	)
+	r.Stars = intPtrFromNull(starsCol)
+	return r, err
+}
+
+func (s *Store) UpdateRepoScanStatus(ctx context.Context, repoID uuid.UUID, status string, scannedAt time.Time) error {
+	const q = `UPDATE repos SET scan_status = $2, last_scanned_at = $3, updated_at = NOW() WHERE id = $1`
+	_, err := s.pool.Exec(ctx, q, repoID, status, scannedAt)
+	return err
+}
+
+func (s *Store) StartScanRun(ctx context.Context, repoID uuid.UUID) (uuid.UUID, error) {
+	const q = `INSERT INTO scan_runs (repo_id, status) VALUES ($1, 'running') RETURNING id`
+	var id uuid.UUID
+	err := s.pool.QueryRow(ctx, q, repoID).Scan(&id)
+	return id, err
+}
+
+func (s *Store) FinishScanRun(ctx context.Context, runID uuid.UUID, status string, errMsg *string) error {
+	const q = `UPDATE scan_runs SET status = $2, finished_at = NOW(), error = $3 WHERE id = $1`
+	_, err := s.pool.Exec(ctx, q, runID, status, errMsg)
+	return err
+}
+
+func (s *Store) UpsertLicenseEvent(ctx context.Context, e LicenseEvent) error {
+	const q = `
+		INSERT INTO license_events (
+			repo_id, commit_sha, committed_at, author_name, license_path,
+			content_sha256, spdx_id, confidence, matched_license, is_rename
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		ON CONFLICT (repo_id, commit_sha, license_path) DO UPDATE SET
+			content_sha256 = EXCLUDED.content_sha256,
+			spdx_id = EXCLUDED.spdx_id,
+			confidence = EXCLUDED.confidence,
+			matched_license = EXCLUDED.matched_license,
+			is_rename = EXCLUDED.is_rename
+	`
+	_, err := s.pool.Exec(ctx, q,
+		e.RepoID, e.CommitSHA, e.CommittedAt, e.AuthorName, e.LicensePath,
+		e.ContentSHA256, e.SPDXID, e.Confidence, e.MatchedLicense, e.IsRename,
+	)
+	return err
+}
+
+func (s *Store) ListTimeline(ctx context.Context, repoID uuid.UUID) ([]LicenseEvent, error) {
+	const q = `
+		SELECT id, repo_id, commit_sha, committed_at, author_name, license_path,
+		       content_sha256, spdx_id, confidence, matched_license, is_rename
+		FROM license_events
+		WHERE repo_id = $1
+		ORDER BY committed_at DESC
+	`
+	rows, err := s.pool.Query(ctx, q, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var events []LicenseEvent
+	for rows.Next() {
+		var e LicenseEvent
+		if err := rows.Scan(
+			&e.ID, &e.RepoID, &e.CommitSHA, &e.CommittedAt, &e.AuthorName, &e.LicensePath,
+			&e.ContentSHA256, &e.SPDXID, &e.Confidence, &e.MatchedLicense, &e.IsRename,
+		); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
+}
+
+func (s *Store) LastContentHash(ctx context.Context, repoID uuid.UUID) (string, error) {
+	const q = `
+		SELECT content_sha256 FROM license_events
+		WHERE repo_id = $1
+		ORDER BY committed_at DESC
+		LIMIT 1
+	`
+	var hash string
+	err := s.pool.QueryRow(ctx, q, repoID).Scan(&hash)
+	if err != nil {
+		return "", err
+	}
+	return hash, nil
+}
+
+func (s *Store) ListReposNeedingRescan(ctx context.Context, olderThan time.Time) ([]Repo, error) {
+	const q = `
+		SELECT id, forge, owner, name, clone_url, default_branch, last_scanned_at, scan_status, stars, created_at, updated_at
+		FROM repos
+		WHERE last_scanned_at IS NULL OR last_scanned_at < $1
+		ORDER BY last_scanned_at NULLS FIRST
+	`
+	rows, err := s.pool.Query(ctx, q, olderThan)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var repos []Repo
+	for rows.Next() {
+		var r Repo
+		var starsCol sql.NullInt32
+		if err := rows.Scan(
+			&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
+			&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		r.Stars = intPtrFromNull(starsCol)
+		repos = append(repos, r)
+	}
+	return repos, rows.Err()
+}
+
+func (s *Store) ListReposNeedingReclassification(ctx context.Context) ([]Repo, error) {
+	const q = `
+		SELECT DISTINCT r.id, r.forge, r.owner, r.name, r.clone_url, r.default_branch,
+		       r.last_scanned_at, r.scan_status, r.stars, r.created_at, r.updated_at
+		FROM repos r
+		JOIN license_events le ON le.repo_id = r.id
+		WHERE le.spdx_id = 'NOASSERTION'
+		   OR le.spdx_id ILIKE 'License:%'
+		   OR le.matched_license ILIKE 'License:%'
+		   OR (le.confidence > 0 AND le.confidence < 80 AND le.spdx_id = 'NOASSERTION')
+		ORDER BY r.owner, r.name
+	`
+	rows, err := s.pool.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var repos []Repo
+	for rows.Next() {
+		var r Repo
+		var starsCol sql.NullInt32
+		if err := rows.Scan(
+			&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
+			&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		r.Stars = intPtrFromNull(starsCol)
+		repos = append(repos, r)
+	}
+	if repos == nil {
+		repos = []Repo{}
+	}
+	return repos, rows.Err()
+}
+
+func (s *Store) RepoExists(ctx context.Context, forge, owner, name string) (bool, error) {
+	const q = `SELECT EXISTS(SELECT 1 FROM repos WHERE forge = $1 AND owner = $2 AND name = $3)`
+	var exists bool
+	err := s.pool.QueryRow(ctx, q, forge, owner, name).Scan(&exists)
+	return exists, err
+}
+
+func (s *Store) GetStats(ctx context.Context) (Stats, error) {
+	const q = `
+		SELECT
+			(SELECT COUNT(*) FROM repos),
+			(SELECT COUNT(*) FROM license_events),
+			(SELECT COUNT(*) FROM license_events WHERE committed_at > NOW() - INTERVAL '30 days')
+	`
+	var st Stats
+	err := s.pool.QueryRow(ctx, q).Scan(&st.RepoCount, &st.LicenseEventCount, &st.RecentChanges)
+	return st, err
+}
+
+type SearchParams struct {
+	Query  string
+	SPDX   string
+	Forge  string
+	Page   int
+	Limit  int
+}
+
+func (s *Store) SearchRepos(ctx context.Context, p SearchParams) ([]Repo, int, error) {
+	if p.Page < 1 {
+		p.Page = 1
+	}
+	if p.Limit <= 0 || p.Limit > 100 {
+		p.Limit = 20
+	}
+	offset := (p.Page - 1) * p.Limit
+
+	where := "WHERE 1=1"
+	args := []any{}
+	argN := 1
+	queryArgN := 0
+
+	if p.Query != "" {
+		queryArgN = argN
+		where += fmt.Sprintf(" AND POSITION(LOWER($%d) IN LOWER(r.owner || '/' || r.name)) > 0", argN)
+		args = append(args, p.Query)
+		argN++
+	}
+	if p.Forge != "" {
+		where += fmt.Sprintf(" AND r.forge = $%d", argN)
+		args = append(args, p.Forge)
+		argN++
+	}
+	if p.SPDX != "" {
+		where += fmt.Sprintf(" AND (LOWER(le.spdx_id) = LOWER($%d) OR LOWER(le.matched_license) = LOWER($%d))", argN, argN)
+		args = append(args, p.SPDX)
+		argN++
+	}
+
+	countQ := fmt.Sprintf(`
+		SELECT COUNT(*) FROM repos r
+		LEFT JOIN LATERAL (
+			SELECT spdx_id, matched_license FROM license_events
+			WHERE repo_id = r.id ORDER BY committed_at DESC LIMIT 1
+		) le ON true
+		%s`, where)
+
+	var total int
+	if err := s.pool.QueryRow(ctx, countQ, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	listQ := fmt.Sprintf(`
+		SELECT r.id, r.forge, r.owner, r.name, r.clone_url, r.default_branch,
+		       r.last_scanned_at, r.scan_status, r.stars, r.created_at, r.updated_at,
+		       COALESCE(le.spdx_id, ''), COALESCE(le.matched_license, '')
+		FROM repos r
+		LEFT JOIN LATERAL (
+			SELECT spdx_id, matched_license FROM license_events
+			WHERE repo_id = r.id ORDER BY committed_at DESC LIMIT 1
+		) le ON true
+		%s
+		ORDER BY %s
+		LIMIT $%d OFFSET $%d`, where, searchOrderBy(p.Query, queryArgN), argN, argN+1)
+
+	args = append(args, p.Limit, offset)
+	rows, err := s.pool.Query(ctx, listQ, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var repos []Repo
+	for rows.Next() {
+		var r Repo
+		var starsCol sql.NullInt32
+		if err := rows.Scan(
+			&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
+			&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+			&r.CurrentSPDX, &r.CurrentLicense,
+		); err != nil {
+			return nil, 0, err
+		}
+		r.Stars = intPtrFromNull(starsCol)
+		repos = append(repos, r)
+	}
+	if repos == nil {
+		repos = []Repo{}
+	}
+	return repos, total, rows.Err()
+}
+
+func searchOrderBy(query string, queryArgN int) string {
+	if query == "" {
+		return "r.stars DESC NULLS LAST, r.owner, r.name"
+	}
+	return fmt.Sprintf(`CASE
+		WHEN LOWER(r.owner || '/' || r.name) = LOWER($%d) THEN 0
+		WHEN LOWER(r.name) LIKE LOWER($%d) || '%%' THEN 1
+		WHEN LOWER(r.owner) LIKE LOWER($%d) || '%%' THEN 2
+		ELSE 3
+	END, r.stars DESC NULLS LAST, r.owner, r.name`, queryArgN, queryArgN, queryArgN)
+}
+
+func (s *Store) RecentLicenseChanges(ctx context.Context, page, limit int) ([]LicenseEvent, []Repo, int, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	offset := (page - 1) * limit
+
+	var total int
+	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM license_events`).Scan(&total); err != nil {
+		return nil, nil, 0, err
+	}
+
+	const q = `
+		SELECT
+			le.id, le.repo_id, le.commit_sha, le.committed_at, le.author_name, le.license_path,
+			le.content_sha256, le.spdx_id, le.confidence, le.matched_license, le.is_rename,
+			r.id, r.forge, r.owner, r.name, r.clone_url, r.default_branch,
+			r.last_scanned_at, r.scan_status, r.stars, r.created_at, r.updated_at
+		FROM license_events le
+		JOIN repos r ON r.id = le.repo_id
+		ORDER BY le.committed_at DESC
+		LIMIT $1 OFFSET $2
+	`
+	rows, err := s.pool.Query(ctx, q, limit, offset)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	defer rows.Close()
+
+	var events []LicenseEvent
+	var repos []Repo
+	for rows.Next() {
+		var e LicenseEvent
+		var r Repo
+		var starsCol sql.NullInt32
+		if err := rows.Scan(
+			&e.ID, &e.RepoID, &e.CommitSHA, &e.CommittedAt, &e.AuthorName, &e.LicensePath,
+			&e.ContentSHA256, &e.SPDXID, &e.Confidence, &e.MatchedLicense, &e.IsRename,
+			&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
+			&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+		); err != nil {
+			return nil, nil, 0, err
+		}
+		r.Stars = intPtrFromNull(starsCol)
+		events = append(events, e)
+		repos = append(repos, r)
+	}
+	return events, repos, total, rows.Err()
+}
+
+func (s *Store) ListReposMissingStars(ctx context.Context, limit int) ([]Repo, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	const q = `
+		SELECT id, forge, owner, name, clone_url, default_branch, last_scanned_at, scan_status, stars, created_at, updated_at
+		FROM repos
+		WHERE forge = 'github' AND stars IS NULL
+		ORDER BY updated_at DESC
+		LIMIT $1
+	`
+	rows, err := s.pool.Query(ctx, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var repos []Repo
+	for rows.Next() {
+		var r Repo
+		var starsCol sql.NullInt32
+		if err := rows.Scan(
+			&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
+			&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		r.Stars = intPtrFromNull(starsCol)
+		repos = append(repos, r)
+	}
+	if repos == nil {
+		repos = []Repo{}
+	}
+	return repos, rows.Err()
+}
+
+func (s *Store) SetRepoStars(ctx context.Context, repoID uuid.UUID, stars int) error {
+	const q = `UPDATE repos SET stars = $2, updated_at = NOW() WHERE id = $1`
+	_, err := s.pool.Exec(ctx, q, repoID, stars)
+	return err
+}
+
+func intPtrFromNull(n sql.NullInt32) *int {
+	if !n.Valid {
+		return nil
+	}
+	v := int(n.Int32)
+	return &v
+}

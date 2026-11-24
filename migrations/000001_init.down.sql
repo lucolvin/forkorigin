@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS scan_runs;
+DROP TABLE IF EXISTS license_events;
+DROP TABLE IF EXISTS repos;

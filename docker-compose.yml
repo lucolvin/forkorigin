@@ -1,0 +1,153 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-forkorigin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forkorigin}
+      POSTGRES_DB: ${POSTGRES_DB:-forkorigin}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-forkorigin}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    image: migrate/migrate:v4.17.1
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./migrations:/migrations
+    command:
+      - -path=/migrations
+      - -database=postgres://${POSTGRES_USER:-forkorigin}:${POSTGRES_PASSWORD:-forkorigin}@postgres:5432/${POSTGRES_DB:-forkorigin}?sslmode=disable
+      - up
+    restart: "no"
+
+  licensee:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.licensee
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.go
+      args:
+        TARGET: api
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-forkorigin}:${POSTGRES_PASSWORD:-forkorigin}@postgres:5432/${POSTGRES_DB:-forkorigin}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      API_ADDR: :8080
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8088:8080"
+
+  worker:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.go
+      args:
+        TARGET: worker
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-forkorigin}:${POSTGRES_PASSWORD:-forkorigin}@postgres:5432/${POSTGRES_DB:-forkorigin}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      LICENSEE_URL: http://licensee:3000
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GIT_TERMINAL_PROMPT: "0"
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      CLONE_DIR: /tmp/clones
+    volumes:
+      - clone_cache:/tmp/clones
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      licensee:
+        condition: service_healthy
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.go
+      args:
+        TARGET: scheduler
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-forkorigin}:${POSTGRES_PASSWORD:-forkorigin}@postgres:5432/${POSTGRES_DB:-forkorigin}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      SEEDS_PATH: /app/seeds/curated.yaml
+      SCAN_INTERVAL: ${SCAN_INTERVAL:-6h}
+      RESCAN_TTL_DAYS: ${RESCAN_TTL_DAYS:-7}
+    volumes:
+      - ./seeds:/app/seeds:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      worker:
+        condition: service_started
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+        API_URL: http://api:8080
+    environment:
+      API_URL: http://api:8080
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "127.0.0.1:8082:80"
+      - "127.0.0.1:8443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    depends_on:
+      - api
+      - web
+
+volumes:
+  postgres_data:
+  clone_cache:
+  caddy_data:
+  caddy_config:

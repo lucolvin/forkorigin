@@ -1,0 +1,17 @@
+sources:
+  - type: static
+    repos:
+      - github.com/golang/go
+      - github.com/kubernetes/kubernetes
+      - github.com/torvalds/linux
+      - github.com/nodejs/node
+      - github.com/microsoft/vscode
+      - github.com/facebook/react
+      - github.com/rust-lang/rust
+      - github.com/python/cpython
+      - github.com/rails/rails
+      - github.com/hashicorp/terraform
+      - github.com/lucolvin/zero-for-outlook
+  - type: github_search
+    query: "stars:>2500"
+    limit: 10000
