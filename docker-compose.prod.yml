@@ -1,0 +1,17 @@
+# Production overrides for kalani: expose the web app to the manx Cloudflare
+# tunnel via the shared external 'cloudflare' network instead of a host port,
+# and don't publish host ports (3000 and 8088 are already taken on kalani).
+# The tunnel terminates TLS and routes straight to the web container; the web
+# app reaches the API over the internal compose network, so Caddy isn't run.
+services:
+  api:
+    ports: !reset []
+  web:
+    ports: !reset []
+    networks:
+      - default
+      - cloudflare
+
+networks:
+  cloudflare:
+    external: true
