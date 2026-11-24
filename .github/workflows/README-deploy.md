@@ -1,57 +1,48 @@
 # Autodeploy to kalani (GitHub Actions + Tailscale)
 
-On every push to `main`, `.github/workflows/deploy.yml` joins the tailnet as an
-ephemeral node, rsyncs the repo to `kalani:/mnt/user/appdata/forkorigin`, and
-runs `docker compose … up -d --build`. Until the two secrets below are set, the
-workflow stays green but skips the deploy (it prints a warning).
+On every push to `main`, `.github/workflows/deploy.yml`:
 
-## One-time setup
+1. Joins the tailnet as an **ephemeral, user-owned** node (via a Tailscale auth
+   key stored in the `TS_AUTHKEY` repo secret).
+2. `rsync`s the repo to `kalani:/mnt/user/appdata/forkorigin` (excluding `.env`,
+   so kalani's secrets are left in place).
+3. Runs `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`.
+4. Checks `https://forkorigin.dev/health`.
 
-### 1. Tailscale OAuth client
+Until `TS_AUTHKEY` is set, the workflow stays green but skips the deploy.
 
-Tailscale admin console → **Settings → OAuth clients → Generate client**:
+## How the access works
 
-- Scopes: **Devices → Core** (write), enough for `tailscale up`.
-- Tags: **`tag:ci`**.
-
-Copy the client ID and secret.
-
-### 2. Tailnet policy (ACL)
-
-In the tailnet policy file, make sure `tag:ci` exists and may SSH to kalani as
-root. kalani already has Tailscale SSH enabled. Example additions:
+The runner joins as a normal device owned by the account (the auth key is
+**untagged**), so it's covered by the tailnet policy's default rule:
 
 ```jsonc
-"tagOwners": {
-  "tag:ci": ["autogroup:admin"]
-},
 "ssh": [
-  {
-    "action": "accept",
-    "src":    ["tag:ci"],
-    "dst":    ["tag:ci-targets"],   // tag kalani with tag:ci-targets, or use the node's tag
-    "users":  ["root"]
-  }
+  { "action": "accept",
+    "src": ["autogroup:member"], "dst": ["autogroup:self"],
+    "users": ["autogroup:nonroot", "root"] }
 ]
 ```
 
-If kalani isn't tagged, give it a tag (e.g. `tag:ci-targets`) from the
-**Machines** list and reference it in the `dst` above. The runner authenticates
-by tailnet identity via Tailscale SSH — no SSH key is needed.
+That rule lets the account's own devices SSH to the account's own devices
+(kalani included) as root via Tailscale SSH — no SSH key is distributed, and
+kalani is **not tagged**, so its own outbound SSH to the other droids is
+unaffected.
 
-### 3. GitHub repo secrets
+## Current configuration (already set up)
 
-```bash
-gh secret set TS_OAUTH_CLIENT_ID --repo lucolvin/forkorigin
-gh secret set TS_OAUTH_SECRET    --repo lucolvin/forkorigin
-```
-
-Once both are set, the next push (or a manual **Run workflow**) deploys.
+- **Tailnet policy**: the default allow-all grant plus the self-SSH rule above.
+- **Auth key**: reusable + ephemeral + untagged, description
+  `github-actions forkorigin deploy`.
+  - ⚠️ **Expires ~90 days out (Feb 22, 2027).** Before then, generate a new auth
+    key (Tailscale → Settings → Keys) and update the secret:
+    `gh secret set TS_AUTHKEY --repo lucolvin/forkorigin`.
+- **Repo secret**: `TS_AUTHKEY`.
 
 ## Notes
 
 - `kalani:/mnt/user/appdata/forkorigin/.env` holds the secrets (DB password,
-  GitHub token) and is **excluded from rsync**, so it is managed only on kalani.
+  GitHub token) and is **excluded from rsync**, so it's managed only on kalani.
 - Caddy is parked under the `unused` compose profile in `docker-compose.prod.yml`
   and never starts; the Cloudflare `manx` tunnel routes straight to the web
   container on the external `cloudflare` docker network.

@@ -25,24 +25,23 @@ jobs:
       - name: Check configuration
         id: guard
         run: |
-          if [ -n "${{ secrets.TS_OAUTH_CLIENT_ID }}" ] && [ -n "${{ secrets.TS_OAUTH_SECRET }}" ]; then
+          if [ -n "${{ secrets.TS_AUTHKEY }}" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Tailscale deploy secrets not set; skipping deploy. See .github/workflows/README-deploy.md"
+            echo "::warning::TS_AUTHKEY not set; skipping deploy. See .github/workflows/README-deploy.md"
           fi
 
-      # Join the tailnet as an ephemeral, tagged node so the runner can reach
-      # kalani (which is tailnet-only). Requires a Tailscale OAuth client whose
-      # id/secret are stored as repo secrets and a tailnet ACL that lets
-      # tag:ci SSH to kalani as root (see .github/workflows/README-deploy.md).
+      # Join the tailnet as an ephemeral, user-owned node so the runner can
+      # reach kalani (which is tailnet-only). The node is authorized to SSH to
+      # kalani by the tailnet policy's "users may SSH to their own devices"
+      # rule — no SSH key needed. The auth key is a reusable, ephemeral,
+      # untagged key (see .github/workflows/README-deploy.md).
       - name: Connect to tailnet
         if: steps.guard.outputs.ready == 'true'
         uses: tailscale/github-action@v3
         with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
+          authkey: ${{ secrets.TS_AUTHKEY }}
 
       - name: Sync source to kalani
         if: steps.guard.outputs.ready == 'true'
