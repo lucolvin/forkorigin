@@ -5,7 +5,10 @@ info:
   version: 1.0.0
   description: OSS license history directory API
 servers:
+  - url: https://forkorigin.dev
+    description: Production
   - url: http://localhost:8080
+    description: Local development
 paths:
   /health:
     get:

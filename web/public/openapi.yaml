@@ -1,0 +1,108 @@
+# forkorigin API v1
+openapi: 3.0.3
+info:
+  title: forkorigin API
+  version: 1.0.0
+  description: OSS license history directory API
+servers:
+  - url: https://forkorigin.dev
+    description: Production
+  - url: http://localhost:8080
+    description: Local development
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        "200":
+          description: OK
+  /api/v1/repos:
+    get:
+      summary: Search repositories
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: spdx
+          in: query
+          schema:
+            type: string
+        - name: forge
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Repository list
+  /api/v1/repos/{forge}/{owner}/{name}:
+    get:
+      summary: Repository detail
+      parameters:
+        - name: forge
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Repository detail
+  /api/v1/repos/{forge}/{owner}/{name}/timeline:
+    get:
+      summary: License change timeline
+      parameters:
+        - name: forge
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: owner
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Timeline events
+  /api/v1/stats:
+    get:
+      summary: Directory statistics
+      responses:
+        "200":
+          description: Stats
+  /api/v1/recent:
+    get:
+      summary: Recent license changes
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+      responses:
+        "200":
+          description: Recent changes
