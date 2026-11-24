@@ -11,6 +11,10 @@ services:
     networks:
       - default
       - cloudflare
+  # Caddy isn't used behind the Cloudflare tunnel; park it under a profile so
+  # a plain `docker compose up` (the autodeploy) never starts it.
+  caddy:
+    profiles: ["unused"]
 
 networks:
   cloudflare:

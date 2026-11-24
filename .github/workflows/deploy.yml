@@ -1,0 +1,72 @@
+name: Deploy to kalani
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-kalani
+  cancel-in-progress: false
+
+env:
+  # kalani's Tailscale IP (MagicDNS isn't guaranteed to resolve on the runner).
+  KALANI: 100.102.167.107
+  APP_DIR: /mnt/user/appdata/forkorigin
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Stay green (warn + skip) until the Tailscale deploy secrets are set,
+      # so pushes aren't red before the one-time setup is done.
+      - name: Check configuration
+        id: guard
+        run: |
+          if [ -n "${{ secrets.TS_OAUTH_CLIENT_ID }}" ] && [ -n "${{ secrets.TS_OAUTH_SECRET }}" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Tailscale deploy secrets not set; skipping deploy. See .github/workflows/README-deploy.md"
+          fi
+
+      # Join the tailnet as an ephemeral, tagged node so the runner can reach
+      # kalani (which is tailnet-only). Requires a Tailscale OAuth client whose
+      # id/secret are stored as repo secrets and a tailnet ACL that lets
+      # tag:ci SSH to kalani as root (see .github/workflows/README-deploy.md).
+      - name: Connect to tailnet
+        if: steps.guard.outputs.ready == 'true'
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Sync source to kalani
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          rsync -az --delete \
+            --exclude '.git' \
+            --exclude '.env' \
+            --exclude 'node_modules' \
+            --exclude 'web/node_modules' \
+            --exclude 'web/.next' \
+            --exclude '*.log' \
+            -e 'ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null' \
+            ./ "root@${KALANI}:${APP_DIR}/"
+
+      - name: Build and deploy stack
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null \
+            "root@${KALANI}" \
+            "cd ${APP_DIR} && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --remove-orphans"
+
+      - name: Verify
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 https://forkorigin.dev/health || true)
+          echo "forkorigin.dev/health -> $code"
+          test "$code" = "200"
