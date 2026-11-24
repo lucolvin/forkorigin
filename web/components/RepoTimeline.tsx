@@ -1,9 +1,6 @@
 import type { LicenseEvent } from "@/lib/api";
-import { displayLicense, formatDate } from "@/lib/api";
-import {
-  isLicenseTransition,
-  licenseLabel,
-} from "@/lib/license-utils";
+import { formatDate } from "@/lib/api";
+import { isLicenseTransition, licenseLabel } from "@/lib/license-utils";
 
 type RepoTimelineProps = {
   events: LicenseEvent[];
@@ -15,50 +12,60 @@ export function RepoTimeline({ events }: RepoTimelineProps) {
   }
 
   return (
-    <div className="timeline">
+    <div className="log">
+      <div className="log-head">
+        license history (git log --follow LICENSE) · {events.length} event
+        {events.length === 1 ? "" : "s"}
+      </div>
+
       {events.map((event, index) => {
         const label = licenseLabel(event);
         const transition = isLicenseTransition(events, index);
+        const changed = transition.changed && transition.from && transition.to;
 
         return (
           <div
             key={event.id}
-            className={`timeline-item ${transition.changed ? "timeline-item--change" : ""}`}
+            className={`commit ${changed ? "commit--change" : ""}`}
           >
-            <div className="timeline-rail" aria-hidden="true">
-              <span className="timeline-dot" />
+            <div className="commit-line">
+              <span className="commit-sha">
+                {event.commit_url ? (
+                  <a
+                    href={event.commit_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {event.commit_sha.slice(0, 7)}
+                  </a>
+                ) : (
+                  event.commit_sha.slice(0, 7)
+                )}
+              </span>
+              <span className="commit-date">{formatDate(event.committed_at)}</span>
+              {changed && <span className="commit-flag">CHANGED</span>}
             </div>
 
-            <div className="timeline-content">
-              {transition.changed && transition.from && transition.to && (
-                <div className="license-change-flag">
-                  License changed: {transition.from} → {transition.to}
-                </div>
+            <div className="commit-msg">
+              {changed ? (
+                <>
+                  <span className="minus">- {transition.from}</span>
+                  {"  "}
+                  <span className="plus">+ {transition.to}</span>
+                </>
+              ) : (
+                <span className="lic">{label}</span>
               )}
+            </div>
 
-              <div className="timeline-date">{formatDate(event.committed_at)}</div>
-              <div className="timeline-license">{label}</div>
-              <div className="repo-meta">
-                {event.matched_license &&
-                  event.matched_license !== event.spdx_id &&
-                  event.matched_license !== label && (
-                    <span>{event.matched_license} · </span>
-                  )}
-                <code>{event.license_path}</code>
-                {event.is_rename && " · renamed"}
-                {event.commit_url && (
-                  <>
-                    {" · "}
-                    <a
-                      href={event.commit_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {event.commit_sha.slice(0, 7)}
-                    </a>
-                  </>
+            <div className="commit-sub">
+              {event.matched_license &&
+                event.matched_license !== event.spdx_id &&
+                event.matched_license !== label && (
+                  <span>{event.matched_license}</span>
                 )}
-              </div>
+              <code>{event.license_path}</code>
+              {event.is_rename && <span>· renamed</span>}
             </div>
           </div>
         );

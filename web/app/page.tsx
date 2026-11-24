@@ -28,9 +28,26 @@ export default async function HomePage({
   ]);
 
   const pages = totalPages(recent.total);
+  const latest = recent.items?.[0];
 
   return (
     <>
+      {latest && (
+        <div className="ticker">
+          <span className="ticker-dot" aria-hidden="true" />
+          <span className="label">LATEST</span>
+          <Link href={`/repos/${latest.repo.forge}/${latest.repo.owner}/${latest.repo.name}`}>
+            {latest.repo.owner}/{latest.repo.name}
+          </Link>
+          <span className="muted">
+            {displayLicense(latest.event.spdx_id, latest.event.matched_license)}
+          </span>
+          <span className="muted">
+            · {new Date(latest.event.committed_at).toLocaleDateString()}
+          </span>
+        </div>
+      )}
+
       <section className="stats-row">
         <div className="stat-card">
           <div className="value">{stats.repo_count}</div>
@@ -47,8 +64,12 @@ export default async function HomePage({
       </section>
 
       <section className="hero">
+        <div className="hero-path">
+          ~/ <span className="accent">forkorigin</span> ${" "}
+          <span style={{ color: "var(--muted)" }}>query --recent-changes</span>
+        </div>
         <h1>OSS license history directory</h1>
-        <p>Track how open-source projects change their declared license over time.</p>
+        <p>Track how open-source projects change their declared license over time — every transition, with the commit that made it.</p>
 
         <div className="hero-actions">
           <Link href="/search" className="hero-button">
