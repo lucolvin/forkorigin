@@ -10,18 +10,75 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # kalani's Tailscale IP (MagicDNS isn't guaranteed to resolve on the runner).
+  IMAGE_PREFIX: ghcr.io/lucolvin/forkorigin
   KALANI: 100.102.167.107
   APP_DIR: /mnt/user/appdata/forkorigin
 
 jobs:
-  deploy:
+  # Build each image on fast GitHub runners and push to GHCR. Attestations are
+  # disabled (provenance/sbom: false) — they were pure overhead on kalani's HDD.
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: api
+            context: .
+            file: deploy/Dockerfile.go
+            build_args: TARGET=api
+          - service: worker
+            context: .
+            file: deploy/Dockerfile.go
+            build_args: TARGET=worker
+          - service: scheduler
+            context: .
+            file: deploy/Dockerfile.go
+            build_args: TARGET=scheduler
+          - service: web
+            context: ./web
+            file: ./web/Dockerfile
+            build_args: NEXT_PUBLIC_API_URL=
+          - service: licensee
+            context: .
+            file: deploy/Dockerfile.licensee
+            build_args: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: true
+          provenance: false
+          sbom: false
+          build-args: ${{ matrix.build_args }}
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:latest
+            ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # kalani only pulls the freshly-built images and restarts — no building on
+  # its HDD-backed image store.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v4
 
-      # Stay green (warn + skip) until the Tailscale deploy secrets are set,
-      # so pushes aren't red before the one-time setup is done.
       - name: Check configuration
         id: guard
         run: |
@@ -32,18 +89,17 @@ jobs:
             echo "::warning::TS_AUTHKEY not set; skipping deploy. See .github/workflows/README-deploy.md"
           fi
 
-      # Join the tailnet as an ephemeral, user-owned node so the runner can
-      # reach kalani (which is tailnet-only). The node is authorized to SSH to
-      # kalani by the tailnet policy's "users may SSH to their own devices"
-      # rule — no SSH key needed. The auth key is a reusable, ephemeral,
-      # untagged key (see .github/workflows/README-deploy.md).
+      # Join the tailnet as an ephemeral, user-owned node (reaches kalani via
+      # the "SSH to your own devices" policy rule — no SSH key needed).
       - name: Connect to tailnet
         if: steps.guard.outputs.ready == 'true'
         uses: tailscale/github-action@v3
         with:
           authkey: ${{ secrets.TS_AUTHKEY }}
 
-      - name: Sync source to kalani
+      # kalani needs the compose files plus the migrations/ and seeds/ dirs
+      # (runtime bind mounts). It does NOT build, so source changes are cheap.
+      - name: Sync compose + runtime files to kalani
         if: steps.guard.outputs.ready == 'true'
         run: |
           rsync -az --delete \
@@ -56,12 +112,17 @@ jobs:
             -e 'ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null' \
             ./ "root@${KALANI}:${APP_DIR}/"
 
-      - name: Build and deploy stack
+      - name: Pull images and restart on kalani
         if: steps.guard.outputs.ready == 'true'
         run: |
-          ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null \
+          echo "${{ secrets.GITHUB_TOKEN }}" | ssh \
+            -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null \
             "root@${KALANI}" \
-            "cd ${APP_DIR} && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --remove-orphans"
+            "docker login ghcr.io -u ${{ github.actor }} --password-stdin \
+             && cd ${APP_DIR} \
+             && IMAGE_TAG=${{ github.sha }} docker compose -f docker-compose.yml -f docker-compose.prod.yml pull \
+             && IMAGE_TAG=${{ github.sha }} docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --remove-orphans \
+             && docker logout ghcr.io"
 
       - name: Verify
         if: steps.guard.outputs.ready == 'true'
