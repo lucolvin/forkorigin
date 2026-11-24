@@ -17,6 +17,10 @@ type Config struct {
 	WorkerConcurrency  int
 	CloneDir           string
 	APIAddr            string
+	DiscoverEnabled    bool
+	DiscoverQuery      string
+	DiscoverWindowDays int
+	DiscoverInterval   time.Duration
 }
 
 func Load() Config {
@@ -31,7 +35,20 @@ func Load() Config {
 		WorkerConcurrency: envInt("WORKER_CONCURRENCY", 2),
 		CloneDir:          env("CLONE_DIR", "/tmp/clones"),
 		APIAddr:           env("API_ADDR", ":8080"),
+		DiscoverEnabled:    envBool("DISCOVER_ENABLED", true),
+		DiscoverQuery:      env("DISCOVER_QUERY", "stars:>100"),
+		DiscoverWindowDays: envInt("DISCOVER_WINDOW_DAYS", 7),
+		DiscoverInterval:   envDuration("DISCOVER_INTERVAL", 2*time.Minute),
 	}
+}
+
+func envBool(key string, fallback bool) bool {
+	if v := os.Getenv(key); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b
+		}
+	}
+	return fallback
 }
 
 func env(key, fallback string) string {

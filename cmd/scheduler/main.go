@@ -76,6 +76,58 @@ func main() {
 		}
 	}
 
+	const discoverCrawlerID = "github_discover"
+
+	discover := func() {
+		if !cfg.DiscoverEnabled {
+			return
+		}
+		cursor, err := st.GetCrawlCursor(ctx, discoverCrawlerID)
+		if err != nil {
+			log.Error("load crawl cursor failed", "err", err)
+			return
+		}
+
+		repos, next, err := expander.Discover(ctx, cfg.DiscoverQuery, cursor, cfg.DiscoverWindowDays)
+		if err != nil {
+			log.Error("discover repos failed", "err", err, "cursor", cursor)
+			return
+		}
+
+		enqueued := 0
+		for _, r := range repos {
+			exists, _ := st.RepoExists(ctx, r.Forge, r.Owner, r.Name)
+			if exists {
+				continue
+			}
+			task, err := queue.NewScanRepoTask(queue.ScanRepoPayload{
+				Forge:    r.Forge,
+				Owner:    r.Owner,
+				Name:     r.Name,
+				CloneURL: r.CloneURL,
+			})
+			if err != nil {
+				continue
+			}
+			if _, err := client.Enqueue(task); err == nil {
+				enqueued++
+			}
+		}
+
+		if err := st.SetCrawlCursor(ctx, discoverCrawlerID, next); err != nil {
+			log.Error("save crawl cursor failed", "err", err)
+		}
+
+		wrapped := next == "" && cursor != ""
+		log.Info("discover cycle done",
+			"from_cursor", cursor,
+			"next_cursor", next,
+			"candidates", len(repos),
+			"enqueued", enqueued,
+			"wrapped", wrapped,
+		)
+	}
+
 	runMaintenanceCycle := func() {
 		log.Info("maintenance cycle starting")
 
@@ -139,19 +191,24 @@ func main() {
 	}
 
 	enqueueNewSeedRepos()
+	discover()
 	runMaintenanceCycle()
 
-	seedTicker := time.NewTicker(1 * time.Minute)
+	// The curated seed set is finite, so it only needs re-expanding
+	// occasionally (bundled into the maintenance cycle). Continuous growth
+	// comes from the discovery crawler, which advances its cursor each tick.
+	discoverTicker := time.NewTicker(cfg.DiscoverInterval)
 	maintenanceTicker := time.NewTicker(cfg.ScanInterval)
-	defer seedTicker.Stop()
+	defer discoverTicker.Stop()
 	defer maintenanceTicker.Stop()
 
 	go func() {
 		for {
 			select {
-			case <-seedTicker.C:
-				enqueueNewSeedRepos()
+			case <-discoverTicker.C:
+				discover()
 			case <-maintenanceTicker.C:
+				enqueueNewSeedRepos()
 				runMaintenanceCycle()
 			}
 		}

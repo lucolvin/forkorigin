@@ -104,6 +104,10 @@ services:
       SEEDS_PATH: /app/seeds/curated.yaml
       SCAN_INTERVAL: ${SCAN_INTERVAL:-6h}
       RESCAN_TTL_DAYS: ${RESCAN_TTL_DAYS:-7}
+      DISCOVER_ENABLED: ${DISCOVER_ENABLED:-true}
+      DISCOVER_QUERY: ${DISCOVER_QUERY:-stars:>100}
+      DISCOVER_WINDOW_DAYS: ${DISCOVER_WINDOW_DAYS:-7}
+      DISCOVER_INTERVAL: ${DISCOVER_INTERVAL:-2m}
     volumes:
       - ./seeds:/app/seeds:ro
     depends_on:

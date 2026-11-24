@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -405,8 +406,11 @@ func (s *Store) RecentLicenseChanges(ctx context.Context, page, limit int) ([]Li
 	}
 	offset := (page - 1) * limit
 
+	// Count distinct repos, not events: the feed shows one row per repo (its
+	// most recent license change), so a single repo with many changes does
+	// not flood or duplicate the list.
 	var total int
-	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM license_events`).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT COUNT(DISTINCT repo_id) FROM license_events`).Scan(&total); err != nil {
 		return nil, nil, 0, err
 	}
 
@@ -416,7 +420,11 @@ func (s *Store) RecentLicenseChanges(ctx context.Context, page, limit int) ([]Li
 			le.content_sha256, le.spdx_id, le.confidence, le.matched_license, le.is_rename,
 			r.id, r.forge, r.owner, r.name, r.clone_url, r.default_branch,
 			r.last_scanned_at, r.scan_status, r.stars, r.created_at, r.updated_at
-		FROM license_events le
+		FROM (
+			SELECT DISTINCT ON (repo_id) *
+			FROM license_events
+			ORDER BY repo_id, committed_at DESC
+		) le
 		JOIN repos r ON r.id = le.repo_id
 		ORDER BY le.committed_at DESC
 		LIMIT $1 OFFSET $2
@@ -487,6 +495,29 @@ func (s *Store) ListReposMissingStars(ctx context.Context, limit int) ([]Repo, e
 func (s *Store) SetRepoStars(ctx context.Context, repoID uuid.UUID, stars int) error {
 	const q = `UPDATE repos SET stars = $2, updated_at = NOW() WHERE id = $1`
 	_, err := s.pool.Exec(ctx, q, repoID, stars)
+	return err
+}
+
+// GetCrawlCursor returns the persisted cursor for a named crawler, or an
+// empty string if none has been stored yet.
+func (s *Store) GetCrawlCursor(ctx context.Context, id string) (string, error) {
+	const q = `SELECT cursor FROM crawl_state WHERE id = $1`
+	var cursor string
+	err := s.pool.QueryRow(ctx, q, id).Scan(&cursor)
+	if err == pgx.ErrNoRows {
+		return "", nil
+	}
+	return cursor, err
+}
+
+// SetCrawlCursor stores the cursor for a named crawler, creating the row on
+// first write.
+func (s *Store) SetCrawlCursor(ctx context.Context, id, cursor string) error {
+	const q = `
+		INSERT INTO crawl_state (id, cursor) VALUES ($1, $2)
+		ON CONFLICT (id) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = NOW()
+	`
+	_, err := s.pool.Exec(ctx, q, id, cursor)
 	return err
 }
 

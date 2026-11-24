@@ -106,7 +106,11 @@ func (s *Scanner) HandleScanRepo(ctx context.Context, t *asynq.Task) error {
 		return nil
 	}
 
-	var lastHash string
+	// entries arrive oldest-first and grouped per license path. A license
+	// "change" means the file's content differs from its previous state on
+	// that path, so skip commits that only touched the file without changing
+	// its content — otherwise every edit becomes a duplicate-looking event.
+	lastHashByPath := map[string]string{}
 	eventsWritten := 0
 	for _, entry := range entries {
 		path := entry.LicensePath
@@ -122,6 +126,11 @@ func (s *Scanner) HandleScanRepo(ctx context.Context, t *asynq.Task) error {
 			continue
 		}
 		hash := gitscan.HashContent(content)
+		if prev, ok := lastHashByPath[path]; ok && prev == hash {
+			// Content unchanged from the previous commit on this path.
+			continue
+		}
+		lastHashByPath[path] = hash
 
 		detected, err := s.detector.Detect(ctx, content)
 		if err != nil {
@@ -145,10 +154,7 @@ func (s *Scanner) HandleScanRepo(ctx context.Context, t *asynq.Task) error {
 		if err := s.store.UpsertLicenseEvent(ctx, event); err != nil {
 			return s.failRun(ctx, runID, dbRepo.ID, err)
 		}
-		if hash != lastHash {
-			eventsWritten++
-		}
-		lastHash = hash
+		eventsWritten++
 	}
 
 	_ = s.store.UpdateRepoScanStatus(ctx, dbRepo.ID, "ok", time.Now())
