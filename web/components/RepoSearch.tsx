@@ -11,6 +11,7 @@ import {
 } from "@/lib/client-api";
 import { Pagination } from "./Pagination";
 import { StarsBadge } from "./StarsBadge";
+import { TerminalLoader } from "./TerminalLoader";
 
 type RepoSearchProps = {
   initialQuery?: string;
@@ -130,16 +131,21 @@ export function RepoSearch({
                 </div>
               )}
             </div>
-            {loading && <span className="search-status">Searching…</span>}
           </div>
 
-          {error && <p className="empty">{error}</p>}
+          {loading && (
+            <TerminalLoader
+              label={`querying ${initialSpdx ? `${initialSpdx} ` : ""}repositories`}
+            />
+          )}
+
+          {!loading && error && <p className="empty">{error}</p>}
 
           {!loading && !error && result?.repos.length === 0 && (
             <p className="empty">No repositories found.</p>
           )}
 
-          {result && result.repos.length > 0 && (
+          {!loading && result && result.repos.length > 0 && (
             <>
               <ul className="repo-list">
                 {result.repos.map((repo) => (

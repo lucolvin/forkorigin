@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useId, useState } from "react";
+import { useId, useState } from "react";
 import type { LicenseCount, MonthCount } from "@/lib/api";
 
 // Categorical palette tuned for the near-black terminal background. First slot
@@ -196,8 +196,6 @@ export function TransitionsChart({
   subtitle: string;
   data: MonthCount[];
 }) {
-  const [mode, setMode] = useState<"bars" | "line">("bars");
-
   return (
     <section className="chart-block">
       <div className="chart-head">
@@ -205,60 +203,13 @@ export function TransitionsChart({
           <h2>{title}</h2>
           <p className="section-subtitle">{subtitle}</p>
         </div>
-        <ChartToggle
-          value={mode}
-          onChange={setMode}
-          options={[
-            { value: "bars", label: "Bars" },
-            { value: "line", label: "Line" },
-          ]}
-        />
       </div>
       {data.length === 0 ? (
         <p className="empty">No transitions recorded yet.</p>
-      ) : mode === "bars" ? (
-        <TransitionBars data={data} />
       ) : (
         <TransitionLine data={data} />
       )}
     </section>
-  );
-}
-
-function TransitionBars({ data }: { data: MonthCount[] }) {
-  const max = Math.max(1, ...data.map((m) => m.count));
-  // Flat row of columns with zero-width dashed separators between them, so a
-  // year boundary never steals width from January's column.
-  const nodes: ReactNode[] = [];
-  data.forEach((m, i) => {
-    const cur = parseMonth(m.month);
-    const prev = i > 0 ? parseMonth(data[i - 1].month) : null;
-    if (prev && prev.year !== cur.year) {
-      nodes.push(
-        <div className="year-sep" key={`sep-${m.month}`} aria-hidden="true">
-          <span className="year-sep-label">{cur.year}</span>
-        </div>
-      );
-    }
-    nodes.push(
-      <div className="col" key={m.month} title={`${m.month}: ${m.count}`}>
-        <span className="col-count">{m.count}</span>
-        <span
-          className="col-bar"
-          style={{ height: `${(m.count / max) * 100}%` }}
-        />
-        <span className="col-label">{cur.mon}</span>
-      </div>
-    );
-  });
-  return (
-    <div
-      className="col-chart"
-      role="img"
-      aria-label="License transitions per month"
-    >
-      {nodes}
-    </div>
   );
 }
 
