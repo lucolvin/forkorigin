@@ -42,6 +42,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/repos/{forge}/{owner}/{name}", s.getRepo)
 		r.Get("/repos/{forge}/{owner}/{name}/timeline", s.getTimeline)
 		r.Get("/stats", s.getStats)
+		r.Get("/metrics", s.getMetrics)
 		r.Get("/recent", s.getRecent)
 	})
 	return r
@@ -148,6 +149,15 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) getMetrics(w http.ResponseWriter, r *http.Request) {
+	m, err := s.store.GetMetrics(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
 }
 
 func (s *Server) getRecent(w http.ResponseWriter, r *http.Request) {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { displayLicense, forgeUrl } from "@/lib/api";
+import { displayLicense, forgeUrl, normalizeRepoQuery } from "@/lib/api";
 import {
   PAGE_SIZE,
   searchReposClient,
@@ -84,8 +84,14 @@ export function RepoSearch({
         <input
           type="search"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter repositories as you type…"
+          onChange={(e) => {
+            const v = e.target.value;
+            const looksLikeUrl =
+              /^https?:\/\//i.test(v) ||
+              /(?:github|gitlab|bitbucket)\.(?:com|org)\//i.test(v);
+            setQuery(looksLikeUrl ? normalizeRepoQuery(v) : v);
+          }}
+          placeholder="Filter repos, or paste a GitHub URL…"
           aria-label="Search repositories"
           autoComplete="off"
         />

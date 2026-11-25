@@ -3,6 +3,7 @@ package seeds
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -15,6 +16,10 @@ import (
 	"github.com/forkorigin/forkorigin/internal/forge"
 	"gopkg.in/yaml.v3"
 )
+
+// ErrRepoNotFound is returned by EnrichRepo when GitHub replies 404 (the repo
+// was deleted, made private, or renamed away).
+var ErrRepoNotFound = errors.New("repo not found")
 
 // githubSearchResultCap is the maximum number of results the GitHub Search
 // API will return for any single query. Requesting results beyond this cap
@@ -438,7 +443,13 @@ func (e *Expander) EnrichRepo(ctx context.Context, r forge.Repo) (forge.Repo, st
 		return r, "main", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		// Deleted, renamed, or private now. Report it so callers can retire the
+		// repo from backfill work instead of retrying it forever.
+		return r, "main", ErrRepoNotFound
+	}
 	if resp.StatusCode != http.StatusOK {
+		// Transient (rate limit, 5xx): leave the repo untouched to retry later.
 		return r, "main", nil
 	}
 	var info struct {

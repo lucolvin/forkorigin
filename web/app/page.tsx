@@ -72,7 +72,7 @@ export default async function HomePage({
           <span style={{ color: "var(--muted)" }}>query --recent-changes</span>
         </div>
         <h1>OSS license history directory</h1>
-        <p>Track how open-source projects change their declared license over time — every transition, with the commit that made it.</p>
+        <p>Track how open-source projects change their declared license over time. Every transition, with the commit that made it.</p>
 
         <div className="hero-actions">
           <Link href="/search" className="hero-button">

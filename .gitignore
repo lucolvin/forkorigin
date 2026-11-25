@@ -26,3 +26,4 @@ web/out/
 
 # OS
 .DS_Store
+web/tsconfig.tsbuildinfo

@@ -12,7 +12,7 @@ const jetbrainsMono = JetBrains_Mono({
 const GITHUB_URL = "https://github.com/lucolvin/forkorigin";
 
 export const metadata: Metadata = {
-  title: "forkorigin — OSS License History",
+  title: "forkorigin: OSS License History",
   description: "Track and search open-source license changes over time",
 };
 
@@ -44,6 +44,7 @@ export default function RootLayout({
             </Link>
             <nav className="site-nav">
               <Link href="/search">Search</Link>
+              <Link href="/stats">Stats</Link>
               <Link href="/licenses/MIT">MIT</Link>
               <Link href="/licenses/Apache-2.0">Apache-2.0</Link>
               <Link href="/licenses/GPL-3.0">GPL-3.0</Link>
@@ -67,7 +68,7 @@ export default function RootLayout({
         <footer className="site-footer">
           <div className="container footer-inner">
             <p>
-              Open-source license history directory —{" "}
+              Open-source license history directory ·{" "}
               <a href="https://forkorigin.dev">forkorigin.dev</a>
             </p>
             <p className="footer-links">

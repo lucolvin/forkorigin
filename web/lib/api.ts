@@ -38,8 +38,20 @@ export type Stats = {
   recent_changes: number;
 };
 
-async function fetchJSON<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { next: { revalidate: 60 } });
+export type LicenseCount = { spdx: string; count: number };
+export type MonthCount = { month: string; count: number };
+
+export type Metrics = {
+  repo_count: number;
+  scanned_count: number;
+  license_event_count: number;
+  transition_count: number;
+  top_licenses: LicenseCount[];
+  transitions_by_month: MonthCount[];
+};
+
+async function fetchJSON<T>(path: string, revalidate = 60): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, { next: { revalidate } });
   if (!res.ok) {
     throw new Error(`API error ${res.status}`);
   }
@@ -75,6 +87,28 @@ export function getTimeline(forge: string, owner: string, name: string) {
 
 export function getStats() {
   return fetchJSON<Stats>("/api/v1/stats");
+}
+
+export function getMetrics() {
+  // The metrics queries scan the whole events table, so cache them longer.
+  return fetchJSON<Metrics>("/api/v1/metrics", 300);
+}
+
+/**
+ * Normalize a search box value: if it's a repo URL (github.com/owner/repo,
+ * with or without protocol, trailing path, .git, query or hash), strip it down
+ * to "owner/repo". Non-URL input is returned trimmed and unchanged.
+ */
+export function normalizeRepoQuery(raw: string): string {
+  const s = raw.trim();
+  const m = s.match(
+    /^(?:https?:\/\/)?(?:www\.)?(?:[\w.-]+\.)?(?:github|gitlab|bitbucket)\.(?:com|org)\/([^/\s]+)\/([^/\s?#]+)/i
+  );
+  if (m) return `${m[1]}/${m[2].replace(/\.git$/i, "")}`;
+  // Any other full URL: take the first two path segments.
+  const g = s.match(/^https?:\/\/[^/\s]+\/([^/\s]+)\/([^/\s?#]+)/i);
+  if (g) return `${g[1]}/${g[2].replace(/\.git$/i, "")}`;
+  return s;
 }
 
 export function getRecent(limit = 20, page = 1) {

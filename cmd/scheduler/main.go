@@ -180,17 +180,10 @@ func main() {
 			}
 		}
 
-		updated, err := worker.RefreshStars(ctx, st, expander, log, 100)
-		if err != nil {
-			log.Error("stars backfill failed", "err", err)
-			return
-		}
-
 		log.Info("maintenance cycle done",
 			"stale", len(stale),
 			"reclassify", len(reclassify),
 			"enqueued", enqueued,
-			"stars_updated", updated,
 		)
 	}
 
@@ -212,6 +205,33 @@ func main() {
 				pause = cfg.DiscoverInterval
 			}
 			time.Sleep(pause)
+		}
+	}()
+
+	// Star backfill runs in its own continuous loop, paced to stay within the
+	// GitHub core REST budget (5000 req/hr). Each EnrichRepo is one core call,
+	// so batches of 100 with a short pause stay well under budget while clearing
+	// the backlog in hours instead of the months the old once-per-cycle batch of
+	// 100 would have taken. When caught up (attempted == 0) it idles.
+	go func() {
+		const (
+			backfillBatch = 100
+			backfillPace  = 75 * time.Second // ~100 calls / ~90s => ~4000/hr
+			backfillIdle  = 15 * time.Minute
+		)
+		for {
+			attempted, updated, err := worker.RefreshStars(ctx, st, expander, log, backfillBatch)
+			if err != nil {
+				log.Error("stars backfill failed", "err", err)
+				time.Sleep(backfillIdle)
+				continue
+			}
+			if attempted == 0 {
+				time.Sleep(backfillIdle)
+				continue
+			}
+			log.Info("stars backfill batch", "attempted", attempted, "updated", updated)
+			time.Sleep(backfillPace)
 		}
 	}()
 

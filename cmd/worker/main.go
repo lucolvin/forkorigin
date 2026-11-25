@@ -43,12 +43,12 @@ func main() {
 	scanner := worker.NewScanner(st, detector, expander, cfg.CloneDir, cfg.GitHubToken, log)
 
 	if *refreshStars {
-		updated, err := worker.RefreshStars(ctx, st, expander, log, 500)
+		attempted, updated, err := worker.RefreshStars(ctx, st, expander, log, 500)
 		if err != nil {
 			log.Error("stars refresh failed", "err", err)
 			os.Exit(1)
 		}
-		log.Info("stars refresh completed", "updated", updated)
+		log.Info("stars refresh completed", "attempted", attempted, "updated", updated)
 		return
 	}
 

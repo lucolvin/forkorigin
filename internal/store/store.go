@@ -56,6 +56,28 @@ type Stats struct {
 	RecentChanges     int `json:"recent_changes"`
 }
 
+// LicenseCount is one bar in the license-distribution chart.
+type LicenseCount struct {
+	SPDX  string `json:"spdx"`
+	Count int    `json:"count"`
+}
+
+// MonthCount is one column in the transitions-over-time chart (month = YYYY-MM).
+type MonthCount struct {
+	Month string `json:"month"`
+	Count int    `json:"count"`
+}
+
+// Metrics backs the /stats page: headline counts plus data for the charts.
+type Metrics struct {
+	RepoCount          int            `json:"repo_count"`
+	ScannedCount       int            `json:"scanned_count"`
+	LicenseEventCount  int            `json:"license_event_count"`
+	TransitionCount    int            `json:"transition_count"`
+	TopLicenses        []LicenseCount `json:"top_licenses"`
+	TransitionsByMonth []MonthCount   `json:"transitions_by_month"`
+}
+
 type Store struct {
 	pool *pgxpool.Pool
 }
@@ -285,12 +307,111 @@ func (s *Store) GetStats(ctx context.Context) (Stats, error) {
 	const q = `
 		SELECT
 			(SELECT COUNT(*) FROM repos),
-			(SELECT COUNT(*) FROM license_events),
-			(SELECT COUNT(*) FROM license_events WHERE committed_at > NOW() - INTERVAL '30 days')
+			(SELECT COUNT(*) FROM license_events WHERE committed_at <= NOW()),
+			(SELECT COUNT(*) FROM license_events WHERE committed_at > NOW() - INTERVAL '30 days' AND committed_at <= NOW())
 	`
 	var st Stats
 	err := s.pool.QueryRow(ctx, q).Scan(&st.RepoCount, &st.LicenseEventCount, &st.RecentChanges)
 	return st, err
+}
+
+// GetMetrics powers the /stats page. The two window-function queries scan the
+// whole license_events table, so the endpoint response is cached by the web
+// layer (longer than the usual 60s) rather than hit on every request. Future
+// dated commits (some repos have bogus committer dates) are excluded via
+// committed_at <= NOW() so they never skew the charts.
+func (s *Store) GetMetrics(ctx context.Context) (Metrics, error) {
+	var m Metrics
+
+	if err := s.pool.QueryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM repos),
+			(SELECT COUNT(*) FROM repos WHERE last_scanned_at IS NOT NULL),
+			(SELECT COUNT(*) FROM license_events WHERE committed_at <= NOW())
+	`).Scan(&m.RepoCount, &m.ScannedCount, &m.LicenseEventCount); err != nil {
+		return m, err
+	}
+
+	// A transition is an event whose SPDX differs from the same repo's previous
+	// event (i.e. the project actually changed its declared license).
+	if err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM (
+			SELECT spdx_id,
+			       LAG(spdx_id) OVER (PARTITION BY repo_id ORDER BY committed_at) AS prev
+			FROM license_events
+			WHERE committed_at <= NOW()
+		) t
+		WHERE prev IS NOT NULL AND prev <> '' AND spdx_id <> '' AND prev <> spdx_id
+	`).Scan(&m.TransitionCount); err != nil {
+		return m, err
+	}
+
+	// Top current licenses: each repo's most recent (non-future) license.
+	rows, err := s.pool.Query(ctx, `
+		SELECT spdx, COUNT(*) AS n FROM (
+			SELECT DISTINCT ON (repo_id) spdx_id AS spdx
+			FROM license_events
+			WHERE committed_at <= NOW()
+			ORDER BY repo_id, committed_at DESC
+		) t
+		WHERE spdx <> '' AND spdx <> 'NOASSERTION'
+		GROUP BY spdx
+		ORDER BY n DESC
+		LIMIT 12
+	`)
+	if err != nil {
+		return m, err
+	}
+	for rows.Next() {
+		var lc LicenseCount
+		if err := rows.Scan(&lc.SPDX, &lc.Count); err != nil {
+			rows.Close()
+			return m, err
+		}
+		m.TopLicenses = append(m.TopLicenses, lc)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return m, err
+	}
+
+	// License transitions per month over roughly the last two years.
+	mrows, err := s.pool.Query(ctx, `
+		SELECT to_char(date_trunc('month', committed_at), 'YYYY-MM') AS mon, COUNT(*) AS n
+		FROM (
+			SELECT committed_at, spdx_id,
+			       LAG(spdx_id) OVER (PARTITION BY repo_id ORDER BY committed_at) AS prev
+			FROM license_events
+			WHERE committed_at <= NOW()
+		) t
+		WHERE prev IS NOT NULL AND prev <> '' AND spdx_id <> '' AND prev <> spdx_id
+		  AND committed_at >= date_trunc('month', NOW()) - INTERVAL '23 months'
+		GROUP BY mon
+		ORDER BY mon
+	`)
+	if err != nil {
+		return m, err
+	}
+	for mrows.Next() {
+		var mc MonthCount
+		if err := mrows.Scan(&mc.Month, &mc.Count); err != nil {
+			mrows.Close()
+			return m, err
+		}
+		m.TransitionsByMonth = append(m.TransitionsByMonth, mc)
+	}
+	mrows.Close()
+	if err := mrows.Err(); err != nil {
+		return m, err
+	}
+
+	if m.TopLicenses == nil {
+		m.TopLicenses = []LicenseCount{}
+	}
+	if m.TransitionsByMonth == nil {
+		m.TransitionsByMonth = []MonthCount{}
+	}
+	return m, nil
 }
 
 type SearchParams struct {
@@ -389,12 +510,16 @@ func searchOrderBy(query string, queryArgN int) string {
 	if query == "" {
 		return "r.stars DESC NULLS LAST, r.owner, r.name"
 	}
+	// Rank: exact owner/name, then exact repo name, then name prefix, then
+	// owner prefix, then any substring match. Within a tier, most-starred first
+	// so the best-known match surfaces (e.g. "react" -> facebook/react).
 	return fmt.Sprintf(`CASE
 		WHEN LOWER(r.owner || '/' || r.name) = LOWER($%d) THEN 0
-		WHEN LOWER(r.name) LIKE LOWER($%d) || '%%' THEN 1
-		WHEN LOWER(r.owner) LIKE LOWER($%d) || '%%' THEN 2
-		ELSE 3
-	END, r.stars DESC NULLS LAST, r.owner, r.name`, queryArgN, queryArgN, queryArgN)
+		WHEN LOWER(r.name) = LOWER($%d) THEN 1
+		WHEN LOWER(r.name) LIKE LOWER($%d) || '%%' THEN 2
+		WHEN LOWER(r.owner) LIKE LOWER($%d) || '%%' THEN 3
+		ELSE 4
+	END, r.stars DESC NULLS LAST, r.owner, r.name`, queryArgN, queryArgN, queryArgN, queryArgN)
 }
 
 func (s *Store) RecentLicenseChanges(ctx context.Context, page, limit int) ([]LicenseEvent, []Repo, int, error) {
@@ -409,8 +534,11 @@ func (s *Store) RecentLicenseChanges(ctx context.Context, page, limit int) ([]Li
 	// Count distinct repos, not events: the feed shows one row per repo (its
 	// most recent license change), so a single repo with many changes does
 	// not flood or duplicate the list.
+	// Exclude future-dated commits: a few repos carry bogus committer dates
+	// (e.g. year 2063), which would otherwise dominate the "most recent" feed.
+	// The repos stay scanned and keep their full timeline on the repo page.
 	var total int
-	if err := s.pool.QueryRow(ctx, `SELECT COUNT(DISTINCT repo_id) FROM license_events`).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT COUNT(DISTINCT repo_id) FROM license_events WHERE committed_at <= NOW()`).Scan(&total); err != nil {
 		return nil, nil, 0, err
 	}
 
@@ -423,6 +551,7 @@ func (s *Store) RecentLicenseChanges(ctx context.Context, page, limit int) ([]Li
 		FROM (
 			SELECT DISTINCT ON (repo_id) *
 			FROM license_events
+			WHERE committed_at <= NOW()
 			ORDER BY repo_id, committed_at DESC
 		) le
 		JOIN repos r ON r.id = le.repo_id
