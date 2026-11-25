@@ -2,8 +2,11 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getMetrics, type Metrics } from "@/lib/api";
 
-// Metrics come from whole-table scans; cache the page for 5 minutes.
-export const revalidate = 300;
+// Render per-request (so the page is never prerendered at build time with an
+// unreachable API, which would bake in empty charts). The expensive metrics
+// query itself is still cached for 5 minutes at the fetch layer (getMetrics),
+// so this does not hit the DB on every request.
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Stats: forkorigin",
