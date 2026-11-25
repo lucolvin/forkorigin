@@ -10,7 +10,10 @@ export function StarsBadge({ stars }: StarsBadgeProps) {
 
   return (
     <span className="badge badge--stars" title={`${stars?.toLocaleString()} stars`}>
-      ★ {label}
+      <span className="star" aria-hidden="true">
+        ★
+      </span>
+      {label}
     </span>
   );
 }
