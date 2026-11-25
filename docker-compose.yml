@@ -85,7 +85,15 @@ services:
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-8}
       CLONE_DIR: /tmp/clones
     volumes:
-      - clone_cache:/tmp/clones
+      # Clones are bare + treeless (--filter=blob:none) and deleted right after
+      # each scan, so they never need to touch disk. Keeping them in a capped
+      # tmpfs (RAM) removes clone I/O from the HDD — which also serves all the
+      # host's other data — and speeds each scan. A clone that would exceed the
+      # cap simply fails and is retried later.
+      - type: tmpfs
+        target: /tmp/clones
+        tmpfs:
+          size: 17179869184 # 16 GiB
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -159,6 +167,5 @@ services:
 
 volumes:
   postgres_data:
-  clone_cache:
   caddy_data:
   caddy_config:
