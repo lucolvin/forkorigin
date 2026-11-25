@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -121,37 +122,119 @@ type ghSearchResponse struct {
 // true when GitHub reports the 1000-result cap was reached (HTTP 422), which
 // callers treat as a clean end-of-results rather than an error.
 func (e *Expander) searchPage(ctx context.Context, query, sort, order string, perPage, page int) (items []ghSearchItem, capped bool, err error) {
-	url := fmt.Sprintf("https://api.github.com/search/repositories?q=%s&sort=%s&order=%s&per_page=%d&page=%d",
+	reqURL := fmt.Sprintf("https://api.github.com/search/repositories?q=%s&sort=%s&order=%s&per_page=%d&page=%d",
 		strings.ReplaceAll(query, " ", "+"), sort, order, perPage, page)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	// The Search API allows ~30 requests/minute. Rather than pace from the
+	// outside, we burst to the limit and, when GitHub says the budget is spent
+	// (403/429, or X-RateLimit-Remaining: 0), wait until the window resets and
+	// retry. This keeps discovery at the API ceiling without tripping it.
+	const maxAttempts = 8
+	for attempt := 1; ; attempt++ {
+		req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+		if rerr != nil {
+			return nil, false, rerr
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		if e.githubToken != "" {
+			req.Header.Set("Authorization", "Bearer "+e.githubToken)
+		}
+
+		resp, derr := e.client.Do(req)
+		if derr != nil {
+			return nil, false, derr
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		switch {
+		case resp.StatusCode == http.StatusUnprocessableEntity:
+			return nil, true, nil
+		case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests:
+			// Primary (per-minute) or secondary rate limit hit. Wait and retry.
+			if attempt >= maxAttempts {
+				return nil, false, fmt.Errorf("github search rate limited after %d attempts: %s", attempt, strings.TrimSpace(string(body)))
+			}
+			wait := rateLimitWait(resp.Header)
+			e.logf("search rate limited (status %d); waiting %s before retry", resp.StatusCode, wait)
+			if serr := sleepCtx(ctx, wait); serr != nil {
+				return nil, false, serr
+			}
+			continue
+		case resp.StatusCode != http.StatusOK:
+			return nil, false, fmt.Errorf("github api %d: %s", resp.StatusCode, string(body))
+		}
+
+		var result ghSearchResponse
+		if jerr := json.Unmarshal(body, &result); jerr != nil {
+			return nil, false, jerr
+		}
+
+		// Proactively pause when this response spent the last of the budget, so
+		// the next call doesn't immediately 403.
+		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			if wait := untilReset(resp.Header); wait > 0 {
+				_ = sleepCtx(ctx, wait)
+			}
+		}
+		return result.Items, false, nil
+	}
+}
+
+// rateLimitWait decides how long to pause after a rate-limited response.
+func rateLimitWait(h http.Header) time.Duration {
+	// Retry-After (seconds) is sent for secondary rate limits; honor it first.
+	if ra := strings.TrimSpace(h.Get("Retry-After")); ra != "" {
+		if secs, err := strconv.Atoi(ra); err == nil && secs >= 0 {
+			return clampWait(time.Duration(secs) * time.Second)
+		}
+	}
+	if d := untilReset(h); d > 0 {
+		return clampWait(d)
+	}
+	return 60 * time.Second
+}
+
+// untilReset returns how long until the X-RateLimit-Reset epoch, or 0.
+func untilReset(h http.Header) time.Duration {
+	reset := strings.TrimSpace(h.Get("X-RateLimit-Reset"))
+	if reset == "" {
+		return 0
+	}
+	secs, err := strconv.ParseInt(reset, 10, 64)
 	if err != nil {
-		return nil, false, err
+		return 0
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if e.githubToken != "" {
-		req.Header.Set("Authorization", "Bearer "+e.githubToken)
+	d := time.Until(time.Unix(secs, 0))
+	if d < 0 {
+		return 0
 	}
+	return d + time.Second // small cushion past the reset
+}
 
-	resp, err := e.client.Do(req)
-	if err != nil {
-		return nil, false, err
+func clampWait(d time.Duration) time.Duration {
+	switch {
+	case d < time.Second:
+		return time.Second
+	case d > 2*time.Minute:
+		return 2 * time.Minute
+	default:
+		return d
 	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+}
 
-	if resp.StatusCode == http.StatusUnprocessableEntity {
-		return nil, true, nil
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("github api %d: %s", resp.StatusCode, string(body))
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
-
-	var result ghSearchResponse
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, false, err
-	}
-	return result.Items, false, nil
 }
 
 // repoFromItem converts a search result into a forge.Repo, reporting false for

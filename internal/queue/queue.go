@@ -16,6 +16,9 @@ type ScanRepoPayload struct {
 	Name          string `json:"name"`
 	CloneURL      string `json:"clone_url"`
 	DefaultBranch string `json:"default_branch,omitempty"`
+	// Stars, when set by the discovery crawler (which already has it from the
+	// search result), lets the scanner skip a per-repo GitHub core-API call.
+	Stars *int `json:"stars,omitempty"`
 }
 
 func NewScanRepoTask(p ScanRepoPayload) (*asynq.Task, error) {

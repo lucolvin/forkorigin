@@ -78,20 +78,22 @@ func main() {
 
 	const discoverCrawlerID = "github_discover"
 
-	discover := func() {
+	// discover advances the crawl by one date window and returns whether it
+	// just wrapped back to the present (i.e. a full historical pass completed).
+	discover := func() bool {
 		if !cfg.DiscoverEnabled {
-			return
+			return true
 		}
 		cursor, err := st.GetCrawlCursor(ctx, discoverCrawlerID)
 		if err != nil {
 			log.Error("load crawl cursor failed", "err", err)
-			return
+			return false
 		}
 
 		repos, next, err := expander.Discover(ctx, cfg.DiscoverQuery, cursor, cfg.DiscoverWindowDays)
 		if err != nil {
 			log.Error("discover repos failed", "err", err, "cursor", cursor)
-			return
+			return false
 		}
 
 		enqueued := 0
@@ -105,6 +107,7 @@ func main() {
 				Owner:    r.Owner,
 				Name:     r.Name,
 				CloneURL: r.CloneURL,
+				Stars:    r.Stars,
 			})
 			if err != nil {
 				continue
@@ -126,6 +129,7 @@ func main() {
 			"enqueued", enqueued,
 			"wrapped", wrapped,
 		)
+		return wrapped
 	}
 
 	runMaintenanceCycle := func() {
@@ -191,26 +195,35 @@ func main() {
 	}
 
 	enqueueNewSeedRepos()
-	discover()
 	runMaintenanceCycle()
 
+	// Discovery runs as a continuous loop rather than one window per tick: while
+	// still catching up through GitHub's history it goes window-to-window, paced
+	// only by the Search API's rate limit (handled inside searchPage). Once it
+	// wraps back to the present (a full pass done), it polls slowly at
+	// DiscoverInterval for repos created since. This is what lets the full
+	// ~historical crawl finish in hours instead of days.
+	const discoverPace = 250 * time.Millisecond
+	go func() {
+		for {
+			caughtUp := discover()
+			pause := discoverPace
+			if caughtUp {
+				pause = cfg.DiscoverInterval
+			}
+			time.Sleep(pause)
+		}
+	}()
+
 	// The curated seed set is finite, so it only needs re-expanding
-	// occasionally (bundled into the maintenance cycle). Continuous growth
-	// comes from the discovery crawler, which advances its cursor each tick.
-	discoverTicker := time.NewTicker(cfg.DiscoverInterval)
+	// occasionally (bundled into the maintenance cycle).
 	maintenanceTicker := time.NewTicker(cfg.ScanInterval)
-	defer discoverTicker.Stop()
 	defer maintenanceTicker.Stop()
 
 	go func() {
-		for {
-			select {
-			case <-discoverTicker.C:
-				discover()
-			case <-maintenanceTicker.C:
-				enqueueNewSeedRepos()
-				runMaintenanceCycle()
-			}
+		for range maintenanceTicker.C {
+			enqueueNewSeedRepos()
+			runMaintenanceCycle()
 		}
 	}()
 

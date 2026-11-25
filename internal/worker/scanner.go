@@ -66,7 +66,14 @@ func (s *Scanner) HandleScanRepo(ctx context.Context, t *asynq.Task) error {
 	if defaultBranch == "" {
 		defaultBranch = "main"
 	}
-	if s.expander != nil {
+	// Carry the star count the discovery crawler already fetched from search.
+	if payload.Stars != nil {
+		repoRef.Stars = payload.Stars
+	}
+	// Only spend a GitHub core-API call to enrich when we lack the data
+	// (stars). Discovery-enqueued repos already carry stars, so the hot
+	// bulk-scan path skips this round-trip entirely; rescans still refresh.
+	if s.expander != nil && repoRef.Stars == nil {
 		enriched, branch, _ := s.expander.EnrichRepo(ctx, repoRef)
 		repoRef = enriched
 		if branch != "" {
