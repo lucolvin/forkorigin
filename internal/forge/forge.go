@@ -81,6 +81,19 @@ func CommitURL(r Repo, sha string) string {
 	}
 }
 
+// FileURL links to a single file at a specific commit (the blob view), which is
+// far easier to read than a large commit diff when you only want the license
+// text itself.
+func FileURL(r Repo, sha, path string) string {
+	path = strings.TrimPrefix(path, "/")
+	switch r.Forge {
+	case "gitlab":
+		return fmt.Sprintf("%s/-/blob/%s/%s", r.WebURL, sha, path)
+	default:
+		return fmt.Sprintf("%s/blob/%s/%s", r.WebURL, sha, path)
+	}
+}
+
 func ParseCloneURL(raw string) (Repo, error) {
 	u, err := url.Parse(raw)
 	if err != nil {

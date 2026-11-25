@@ -125,6 +125,7 @@ func (s *Server) getTimeline(w http.ResponseWriter, r *http.Request) {
 	type eventView struct {
 		store.LicenseEvent
 		CommitURL string `json:"commit_url"`
+		FileURL   string `json:"file_url"`
 	}
 	views := make([]eventView, 0, len(events))
 	for _, e := range events {
@@ -132,6 +133,7 @@ func (s *Server) getTimeline(w http.ResponseWriter, r *http.Request) {
 		views = append(views, eventView{
 			LicenseEvent: e,
 			CommitURL:    forge.CommitURL(fr, e.CommitSHA),
+			FileURL:      forge.FileURL(fr, e.CommitSHA, e.LicensePath),
 		})
 	}
 

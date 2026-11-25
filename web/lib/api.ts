@@ -30,6 +30,7 @@ export type LicenseEvent = {
   matched_license: string;
   is_rename: boolean;
   commit_url?: string;
+  file_url?: string;
 };
 
 export type Stats = {

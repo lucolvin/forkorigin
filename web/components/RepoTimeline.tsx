@@ -64,7 +64,18 @@ export function RepoTimeline({ events }: RepoTimelineProps) {
                 event.matched_license !== label && (
                   <span>{event.matched_license}</span>
                 )}
-              <code>{event.license_path}</code>
+              {event.file_url ? (
+                <a
+                  href={event.file_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="View this license file at this commit"
+                >
+                  <code>{event.license_path}</code>
+                </a>
+              ) : (
+                <code>{event.license_path}</code>
+              )}
               {event.is_rename && <span>· renamed</span>}
             </div>
           </div>
