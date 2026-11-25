@@ -820,6 +820,46 @@ section > h2 {
   margin-bottom: 1.1rem;
 }
 
+.chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1.1rem;
+}
+
+.chart-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+}
+
+.chart-toggle button {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  padding: 5px 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.chart-toggle button + button {
+  border-left: 1px solid var(--border);
+}
+
+.chart-toggle button:hover:not([aria-pressed="true"]) {
+  color: var(--text);
+}
+
+.chart-toggle button[aria-pressed="true"] {
+  background: var(--green);
+  color: #07120a;
+  font-weight: 600;
+}
+
 /* Horizontal bars: top licenses */
 .bar-chart {
   display: flex;
@@ -881,7 +921,41 @@ section > h2 {
   gap: 4px;
   height: 200px;
   overflow-x: auto;
-  padding-top: 1.1rem;
+  padding-top: 1.7rem;
+}
+
+.col-group {
+  display: flex;
+  align-items: flex-end;
+  flex: 1 1 0;
+  min-width: 24px;
+  height: 100%;
+  gap: 4px;
+}
+
+/* A new calendar year renders as a vertical dashed separator with the year
+   label at the top, instead of pushing January's month label up. */
+.year-sep {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 0 3px;
+}
+
+.year-sep-line {
+  flex: 1;
+  width: 0;
+  border-left: 1px dashed var(--border-hi);
+}
+
+.year-sep-label {
+  order: -1;
+  margin-bottom: 3px;
+  font-size: 10px;
+  color: var(--green);
+  white-space: nowrap;
 }
 
 .col {
@@ -922,10 +996,119 @@ section > h2 {
   white-space: nowrap;
 }
 
-.col-year {
-  display: block;
+/* Pie / donut: top licenses */
+.pie-wrap {
+  display: flex;
+  gap: 1.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.pie-svg {
+  width: 180px;
+  height: 180px;
+  flex: 0 0 auto;
+}
+
+.pie-svg path {
+  stroke: var(--bg);
+  stroke-width: 1.2;
+}
+
+.pie-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 260px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(180px, 1fr));
+  gap: 0.35rem 1.25rem;
+}
+
+.pie-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 12px;
+}
+
+.pie-legend .swatch {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+}
+
+.pie-legend a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.pie-legend a:hover {
   color: var(--green);
-  font-size: 9px;
+}
+
+.pie-legend .pie-pct {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pie-legend .pie-count {
+  min-width: 58px;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Line chart: transitions over time */
+.line-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.line-path {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.line-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.line-dot {
+  fill: var(--bg);
+  stroke: var(--green);
+  stroke-width: 1.5;
+}
+
+.line-dot:hover {
+  fill: var(--amber);
+  stroke: var(--amber);
+}
+
+.line-xlabel {
+  fill: var(--muted);
+  font-size: 11px;
+  text-anchor: middle;
+  font-family: var(--mono);
+}
+
+.year-sep-svg {
+  stroke: var(--border-hi);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.year-sep-text {
+  fill: var(--green);
+  font-size: 11px;
+  text-anchor: middle;
+  font-family: var(--mono);
 }
 
 @media (max-width: 760px) {
@@ -940,5 +1123,9 @@ section > h2 {
   .bar-row {
     grid-template-columns: 92px 1fr 52px;
     gap: 0.5rem;
+  }
+
+  .pie-legend {
+    grid-template-columns: 1fr;
   }
 }
