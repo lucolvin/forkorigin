@@ -1037,7 +1037,8 @@ section > h2 {
 }
 
 .pie-legend a:hover {
-  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .pie-legend .pie-pct {
