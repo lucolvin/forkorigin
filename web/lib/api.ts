@@ -94,6 +94,25 @@ export function repoPath(repo: Repo) {
   return `/repos/${repo.forge}/${repo.owner}/${repo.name}`;
 }
 
+/** Canonical web URL for a repo on its forge (GitHub, GitLab, …). */
+export function forgeUrl(repo: {
+  forge: string;
+  owner: string;
+  name: string;
+  clone_url?: string;
+}): string {
+  if (repo.clone_url) {
+    return repo.clone_url.replace(/\.git$/, "");
+  }
+  const host =
+    repo.forge === "gitlab"
+      ? "gitlab.com"
+      : repo.forge === "bitbucket"
+        ? "bitbucket.org"
+        : "github.com";
+  return `https://${host}/${repo.owner}/${repo.name}`;
+}
+
 export function displayLicense(spdx: string, matched?: string) {
   if (spdx && spdx !== "NOASSERTION") return spdx;
   if (matched && matched !== "NOASSERTION") return matched;

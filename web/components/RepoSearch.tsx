@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { displayLicense } from "@/lib/api";
+import { displayLicense, forgeUrl } from "@/lib/api";
 import {
   PAGE_SIZE,
   searchReposClient,
@@ -160,6 +160,15 @@ export function RepoSearch({
                         </>
                       )}
                       {repo.scan_status && <> · {repo.scan_status}</>}
+                      {" · "}
+                      <a
+                        className="repo-gh"
+                        href={forgeUrl(repo)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {repo.forge} ↗
+                      </a>
                     </div>
                   </li>
                 ))}

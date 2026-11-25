@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { displayLicense, getRecent, getStats } from "@/lib/api";
+import { displayLicense, forgeUrl, getRecent, getStats } from "@/lib/api";
 import { PAGE_SIZE, totalPages } from "@/lib/client-api";
 import { Pagination } from "@/components/Pagination";
 import { StarsBadge } from "@/components/StarsBadge";
@@ -121,6 +121,15 @@ export default async function HomePage({
                     </span>
                     {" · "}
                     {new Date(event.committed_at).toLocaleString()}
+                    {" · "}
+                    <a
+                      className="repo-gh"
+                      href={forgeUrl(repo)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {repo.forge} ↗
+                    </a>
                   </div>
                 </li>
               ))}

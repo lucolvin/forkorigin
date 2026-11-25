@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { LicenseEvent, Repo } from "@/lib/api";
+import { forgeUrl } from "@/lib/api";
 import { RepoSearch } from "./RepoSearch";
 import { StarsBadge } from "./StarsBadge";
 
@@ -34,6 +35,15 @@ export function HomeDirectory({ recent }: HomeDirectoryProps) {
                   <span className="badge">{event.spdx_id}</span>
                   {" · "}
                   {new Date(event.committed_at).toLocaleDateString()}
+                  {" · "}
+                  <a
+                    className="repo-gh"
+                    href={forgeUrl(repo)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {repo.forge} ↗
+                  </a>
                 </div>
               </li>
             ))}

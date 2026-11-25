@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { displayLicense, formatDate, getTimeline } from "@/lib/api";
+import { displayLicense, forgeUrl, formatDate, getTimeline } from "@/lib/api";
 import { getPreviousLicenses } from "@/lib/license-utils";
 import { RepoTimeline } from "@/components/RepoTimeline";
 import { StarsBadge } from "@/components/StarsBadge";
@@ -32,6 +32,15 @@ export default async function RepoPage({
         <p className="repo-meta">
           <span className="badge">{repo.forge}</span>
           <StarsBadge stars={repo.stars} />
+          {" · "}
+          <a
+            className="repo-gh"
+            href={forgeUrl(repo)}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            View on {repo.forge} ↗
+          </a>
         </p>
         <h1>
           {repo.owner}/{repo.name}
