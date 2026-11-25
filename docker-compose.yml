@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-forkorigin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forkorigin}
@@ -15,6 +16,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -36,6 +38,7 @@ services:
 
   licensee:
     image: ghcr.io/lucolvin/forkorigin-licensee:${IMAGE_TAG:-latest}
+    restart: unless-stopped
     build:
       context: .
       dockerfile: deploy/Dockerfile.licensee
@@ -50,6 +53,7 @@ services:
 
   api:
     image: ghcr.io/lucolvin/forkorigin-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
     build:
       context: .
       dockerfile: deploy/Dockerfile.go
@@ -71,6 +75,7 @@ services:
 
   worker:
     image: ghcr.io/lucolvin/forkorigin-worker:${IMAGE_TAG:-latest}
+    restart: unless-stopped
     build:
       context: .
       dockerfile: deploy/Dockerfile.go
@@ -106,6 +111,7 @@ services:
 
   scheduler:
     image: ghcr.io/lucolvin/forkorigin-scheduler:${IMAGE_TAG:-latest}
+    restart: unless-stopped
     build:
       context: .
       dockerfile: deploy/Dockerfile.go
@@ -136,6 +142,7 @@ services:
 
   web:
     image: ghcr.io/lucolvin/forkorigin-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
     build:
       context: ./web
       dockerfile: Dockerfile
@@ -152,6 +159,7 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8082:80"
       - "127.0.0.1:8443:443"
