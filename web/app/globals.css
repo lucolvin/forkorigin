@@ -906,61 +906,54 @@ section > h2 {
   font-variant-numeric: tabular-nums;
 }
 
-.bar-row:hover .bar-fill {
-  background: var(--amber);
+.bar-row:hover {
+  background: rgba(255, 255, 255, 0.035);
 }
 
-.bar-row:hover .bar-label {
-  color: var(--green);
+.bar-row:hover .bar-fill {
+  filter: brightness(1.18);
+}
+
+.bar-row:hover .bar-value {
+  color: var(--text);
 }
 
 /* Vertical columns: transitions over time */
 .col-chart {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
+  gap: 5px;
   height: 200px;
   overflow-x: auto;
-  padding-top: 1.7rem;
+  padding-top: 1.9rem;
 }
 
-.col-group {
-  display: flex;
-  align-items: flex-end;
-  flex: 1 1 0;
-  min-width: 24px;
-  height: 100%;
-  gap: 4px;
-}
-
-/* A new calendar year renders as a vertical dashed separator with the year
-   label at the top, instead of pushing January's month label up. */
+/* A new calendar year renders as a zero-width vertical dashed separator with
+   the year label floated above it (absolute, so it never compresses the
+   neighbouring month columns or pushes January's label up). */
 .year-sep {
+  position: relative;
   align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   flex: 0 0 auto;
-  padding: 0 3px;
-}
-
-.year-sep-line {
-  flex: 1;
   width: 0;
+  margin: 0 8px;
   border-left: 1px dashed var(--border-hi);
 }
 
 .year-sep-label {
-  order: -1;
-  margin-bottom: 3px;
+  position: absolute;
+  top: -16px;
+  left: 50%;
+  transform: translateX(-50%);
   font-size: 10px;
+  line-height: 1;
   color: var(--green);
   white-space: nowrap;
 }
 
 .col {
   flex: 1 1 0;
-  min-width: 22px;
+  min-width: 26px;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -970,7 +963,7 @@ section > h2 {
 }
 
 .col-count {
-  font-size: 10px;
+  font-size: 9.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1065,6 +1058,39 @@ section > h2 {
   width: 100%;
   height: auto;
   display: block;
+  cursor: crosshair;
+}
+
+.line-guide {
+  stroke: var(--border-hi);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.line-dot-active {
+  fill: var(--amber);
+  stroke: var(--bg);
+  stroke-width: 1.5;
+}
+
+.tip-box {
+  fill: var(--panel);
+  stroke: var(--border-hi);
+  stroke-width: 1;
+}
+
+.tip-title {
+  fill: var(--text);
+  font-size: 12px;
+  text-anchor: middle;
+  font-family: var(--mono);
+}
+
+.tip-val {
+  fill: var(--green);
+  font-size: 11px;
+  text-anchor: middle;
+  font-family: var(--mono);
 }
 
 .line-path {

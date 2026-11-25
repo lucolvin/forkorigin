@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type { LicenseCount, MonthCount } from "@/lib/api";
 
 // Categorical palette tuned for the near-black terminal background. First slot
@@ -227,41 +227,44 @@ export function TransitionsChart({
 
 function TransitionBars({ data }: { data: MonthCount[] }) {
   const max = Math.max(1, ...data.map((m) => m.count));
+  // Flat row of columns with zero-width dashed separators between them, so a
+  // year boundary never steals width from January's column.
+  const nodes: ReactNode[] = [];
+  data.forEach((m, i) => {
+    const cur = parseMonth(m.month);
+    const prev = i > 0 ? parseMonth(data[i - 1].month) : null;
+    if (prev && prev.year !== cur.year) {
+      nodes.push(
+        <div className="year-sep" key={`sep-${m.month}`} aria-hidden="true">
+          <span className="year-sep-label">{cur.year}</span>
+        </div>
+      );
+    }
+    nodes.push(
+      <div className="col" key={m.month} title={`${m.month}: ${m.count}`}>
+        <span className="col-count">{m.count}</span>
+        <span
+          className="col-bar"
+          style={{ height: `${(m.count / max) * 100}%` }}
+        />
+        <span className="col-label">{cur.mon}</span>
+      </div>
+    );
+  });
   return (
     <div
       className="col-chart"
       role="img"
       aria-label="License transitions per month"
     >
-      {data.map((m, i) => {
-        const cur = parseMonth(m.month);
-        const prev = i > 0 ? parseMonth(data[i - 1].month) : null;
-        const yearBoundary = prev && prev.year !== cur.year;
-        return (
-          <div className="col-group" key={m.month}>
-            {yearBoundary && (
-              <div className="year-sep" aria-hidden="true">
-                <span className="year-sep-line" />
-                <span className="year-sep-label">{cur.year}</span>
-              </div>
-            )}
-            <div className="col" title={`${m.month}: ${m.count}`}>
-              <span className="col-count">{m.count}</span>
-              <span
-                className="col-bar"
-                style={{ height: `${(m.count / max) * 100}%` }}
-              />
-              <span className="col-label">{cur.mon}</span>
-            </div>
-          </div>
-        );
-      })}
+      {nodes}
     </div>
   );
 }
 
 function TransitionLine({ data }: { data: MonthCount[] }) {
   const gid = useId();
+  const [hover, setHover] = useState<number | null>(null);
   const W = 1000;
   const H = 240;
   const padL = 12;
@@ -278,9 +281,10 @@ function TransitionLine({ data }: { data: MonthCount[] }) {
 
   const points = data.map((m, i) => ({ px: x(i), py: y(m.count), ...m }));
   const line = points.map((p) => `${p.px},${p.py}`).join(" ");
-  const area = `M ${padL},${padT + plotH} L ${line
-    .split(" ")
-    .join(" L ")} L ${padL + plotW},${padT + plotH} Z`;
+  const area = `M ${points.map((p) => `${p.px},${p.py}`).join(" L ")}`;
+  const areaPath = `M ${padL},${padT + plotH} L ${area.slice(2)} L ${
+    padL + plotW
+  },${padT + plotH} Z`;
 
   const yearSeps = data
     .map((m, i) => {
@@ -292,6 +296,23 @@ function TransitionLine({ data }: { data: MonthCount[] }) {
     })
     .filter(Boolean) as { xpos: number; year: string }[];
 
+  const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = ((e.clientX - rect.left) / rect.width) * W;
+    let best = 0;
+    let bestD = Infinity;
+    points.forEach((p, i) => {
+      const d = Math.abs(p.px - relX);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    setHover(best);
+  };
+
+  const hp = hover !== null ? points[hover] : null;
+
   return (
     <svg
       className="line-svg"
@@ -299,6 +320,8 @@ function TransitionLine({ data }: { data: MonthCount[] }) {
       preserveAspectRatio="xMidYMid meet"
       role="img"
       aria-label="License transitions per month, line chart"
+      onMouseMove={onMove}
+      onMouseLeave={() => setHover(null)}
     >
       <defs>
         <linearGradient id={`fill-${gid}`} x1="0" y1="0" x2="0" y2="1">
@@ -307,7 +330,6 @@ function TransitionLine({ data }: { data: MonthCount[] }) {
         </linearGradient>
       </defs>
 
-      {/* baseline */}
       <line
         x1={padL}
         y1={padT + plotH}
@@ -316,7 +338,6 @@ function TransitionLine({ data }: { data: MonthCount[] }) {
         className="line-axis"
       />
 
-      {/* year separators */}
       {yearSeps.map((s) => (
         <g key={s.year}>
           <line
@@ -332,24 +353,62 @@ function TransitionLine({ data }: { data: MonthCount[] }) {
         </g>
       ))}
 
-      <path d={area} fill={`url(#fill-${gid})`} />
+      <path d={areaPath} fill={`url(#fill-${gid})`} />
       <polyline points={line} className="line-path" />
 
       {points.map((p) => {
         const label = parseMonth(p.month);
         return (
           <g key={p.month}>
-            <circle cx={p.px} cy={p.py} r={3} className="line-dot">
-              <title>
-                {p.month}: {p.count}
-              </title>
-            </circle>
+            <circle cx={p.px} cy={p.py} r={2.5} className="line-dot" />
             <text x={p.px} y={H - 10} className="line-xlabel">
               {label.mon}
             </text>
           </g>
         );
       })}
+
+      {/* Hover indicator: guide line, highlighted dot, and a tooltip. */}
+      {hp && (
+        <g pointerEvents="none">
+          <line
+            x1={hp.px}
+            y1={padT - 2}
+            x2={hp.px}
+            y2={padT + plotH}
+            className="line-guide"
+          />
+          <circle cx={hp.px} cy={hp.py} r={5} className="line-dot-active" />
+          {(() => {
+            const lab = parseMonth(hp.month);
+            const boxW = 150;
+            const boxH = 40;
+            const bx = Math.max(
+              padL,
+              Math.min(W - padR - boxW, hp.px - boxW / 2)
+            );
+            const by = Math.max(2, hp.py - boxH - 12);
+            return (
+              <g>
+                <rect
+                  x={bx}
+                  y={by}
+                  width={boxW}
+                  height={boxH}
+                  rx={4}
+                  className="tip-box"
+                />
+                <text x={bx + boxW / 2} y={by + 17} className="tip-title">
+                  {lab.mon} {lab.year}
+                </text>
+                <text x={bx + boxW / 2} y={by + 32} className="tip-val">
+                  {fmt(hp.count)} transitions
+                </text>
+              </g>
+            );
+          })()}
+        </g>
+      )}
     </svg>
   );
 }
