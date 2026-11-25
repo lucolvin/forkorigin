@@ -4,7 +4,10 @@ import { PAGE_SIZE, totalPages } from "@/lib/client-api";
 import { Pagination } from "@/components/Pagination";
 import { StarsBadge } from "@/components/StarsBadge";
 
-export const dynamic = "force-dynamic";
+// Cache the homepage's stats + recent-changes queries for 60s instead of
+// hitting the DB (three whole-table scans) on every request. The fetch layer
+// already sets `next: { revalidate: 60 }`; `force-dynamic` was overriding it.
+export const revalidate = 60;
 
 export default async function HomePage({
   searchParams,

@@ -317,7 +317,7 @@ func (s *Store) SearchRepos(ctx context.Context, p SearchParams) ([]Repo, int, e
 
 	if p.Query != "" {
 		queryArgN = argN
-		where += fmt.Sprintf(" AND POSITION(LOWER($%d) IN LOWER(r.owner || '/' || r.name)) > 0", argN)
+		where += fmt.Sprintf(" AND lower(r.owner || '/' || r.name) LIKE '%%' || lower($%d) || '%%'", argN)
 		args = append(args, p.Query)
 		argN++
 	}

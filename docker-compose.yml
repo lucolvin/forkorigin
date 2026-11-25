@@ -80,7 +80,7 @@ services:
       LICENSEE_URL: http://licensee:3000
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GIT_TERMINAL_PROMPT: "0"
-      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
       CLONE_DIR: /tmp/clones
     volumes:
       - clone_cache:/tmp/clones
