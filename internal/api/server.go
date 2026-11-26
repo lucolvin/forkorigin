@@ -22,6 +22,17 @@ import (
 // events scanned before license text was stored. Public content only; no token.
 var rawClient = &http.Client{Timeout: 5 * time.Second}
 
+// diffHasChanges reports whether a diff contains at least one added or removed
+// line (as opposed to only context lines).
+func diffHasChanges(lines []license.DiffLine) bool {
+	for _, l := range lines {
+		if l.Op != " " {
+			return true
+		}
+	}
+	return false
+}
+
 // fetchRawLicense returns the text of a license file at a specific commit.
 func fetchRawLicense(ctx context.Context, fr forge.Repo, sha, path string) (string, error) {
 	if fr.Forge != "github" {
@@ -196,7 +207,12 @@ func (s *Server) getTimeline(w http.ResponseWriter, r *http.Request) {
 				nb := resolveBody(newer)
 				ob := resolveBody(e)
 				if nb != "" && ob != "" {
-					diffByIndex[prev] = license.DiffLines(ob, nb)
+					dl := license.DiffLines(ob, nb)
+					// Only keep diffs with real line changes; a hash can differ
+					// on whitespace/line-endings alone, which is just noise.
+					if diffHasChanges(dl) {
+						diffByIndex[prev] = dl
+					}
 				}
 			}
 		}
