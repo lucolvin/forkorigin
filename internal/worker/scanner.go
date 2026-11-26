@@ -139,6 +139,13 @@ func (s *Scanner) HandleScanRepo(ctx context.Context, t *asynq.Task) error {
 		}
 		lastHashByPath[path] = hash
 
+		// Keep the raw text (deduped by hash) so the site can render diffs
+		// between consecutive license versions. The content is already in hand,
+		// so this adds no extra fetch.
+		if err := s.store.UpsertLicenseContent(ctx, hash, string(content)); err != nil {
+			s.log.Warn("store license content failed", "repo", forge.Slug(repoRef), "err", err)
+		}
+
 		detected, err := s.detector.Detect(ctx, content)
 		if err != nil {
 			s.log.Warn("license detect failed", "repo", forge.Slug(repoRef), "err", err)

@@ -167,6 +167,41 @@ func (s *Store) FinishScanRun(ctx context.Context, runID uuid.UUID, status strin
 	return err
 }
 
+// UpsertLicenseContent stores a license file's text keyed by its content hash.
+// Deduplicated: a hash already present is left untouched.
+func (s *Store) UpsertLicenseContent(ctx context.Context, sha256, body string) error {
+	if sha256 == "" || body == "" {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO license_contents (sha256, body) VALUES ($1, $2)
+		ON CONFLICT (sha256) DO NOTHING`, sha256, body)
+	return err
+}
+
+// GetLicenseContents returns the stored body for each of the given content
+// hashes that is present (missing hashes are simply absent from the map).
+func (s *Store) GetLicenseContents(ctx context.Context, hashes []string) (map[string]string, error) {
+	out := make(map[string]string, len(hashes))
+	if len(hashes) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT sha256, body FROM license_contents WHERE sha256 = ANY($1)`, hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h, b string
+		if err := rows.Scan(&h, &b); err != nil {
+			return nil, err
+		}
+		out[h] = b
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) UpsertLicenseEvent(ctx context.Context, e LicenseEvent) error {
 	const q = `
 		INSERT INTO license_events (

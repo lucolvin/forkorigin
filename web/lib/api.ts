@@ -31,7 +31,10 @@ export type LicenseEvent = {
   is_rename: boolean;
   commit_url?: string;
   file_url?: string;
+  diff?: DiffLine[];
 };
+
+export type DiffLine = { op: string; text: string };
 
 export type Stats = {
   repo_count: number;

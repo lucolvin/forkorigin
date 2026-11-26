@@ -1097,6 +1097,85 @@ section > h2 {
   font-family: var(--mono);
 }
 
+/* ---------- License diff (timeline) ---------- */
+.diff {
+  margin-top: 0.6rem;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.diff summary {
+  cursor: pointer;
+  padding: 0.4rem 0.7rem;
+  font-size: 11.5px;
+  color: var(--muted);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  user-select: none;
+}
+
+.diff summary::-webkit-details-marker {
+  display: none;
+}
+
+.diff summary::before {
+  content: "▸";
+  color: var(--green);
+}
+
+.diff[open] summary::before {
+  content: "▾";
+}
+
+.diff summary:hover {
+  color: var(--text);
+}
+
+.diff-stat {
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-stat-add {
+  color: var(--green);
+}
+
+.diff-stat-del {
+  color: var(--red);
+}
+
+.diff-body {
+  margin: 0;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--border);
+  max-height: 440px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.diff-line {
+  display: block;
+  padding: 0 0.7rem;
+}
+
+.diff-add {
+  color: var(--green);
+  background: rgba(0, 230, 118, 0.08);
+}
+
+.diff-del {
+  color: var(--red);
+  background: rgba(255, 82, 82, 0.08);
+}
+
+.diff-ctx {
+  color: var(--muted);
+}
+
 /* ---------- Terminal loading indicator ---------- */
 .term-loader {
   border: 1px solid var(--border);

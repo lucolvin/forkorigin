@@ -1,10 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/forkorigin/forkorigin/internal/forge"
 	"github.com/forkorigin/forkorigin/internal/license"
@@ -13,6 +17,35 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 )
+
+// rawClient fetches license blobs from GitHub's raw CDN to render diffs for
+// events scanned before license text was stored. Public content only; no token.
+var rawClient = &http.Client{Timeout: 5 * time.Second}
+
+// fetchRawLicense returns the text of a license file at a specific commit.
+func fetchRawLicense(ctx context.Context, fr forge.Repo, sha, path string) (string, error) {
+	if fr.Forge != "github" {
+		return "", fmt.Errorf("unsupported forge %q", fr.Forge)
+	}
+	url := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s/%s", fr.Owner, fr.Name, sha, path)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := rawClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("raw status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
 
 type Server struct {
 	search *search.Service
@@ -122,18 +155,68 @@ func (s *Server) getTimeline(w http.ResponseWriter, r *http.Request) {
 
 	fr := webURLForRepo(repo)
 
+	// Resolve license bodies to diff consecutive versions. Prefer the stored
+	// (deduped) text; for events scanned before text was kept, best-effort fetch
+	// from the raw CDN and cache it, bounded so a timeline view stays snappy.
+	hashes := make([]string, 0, len(events))
+	for _, e := range events {
+		hashes = append(hashes, e.ContentSHA256)
+	}
+	bodies, err := s.store.GetLicenseContents(r.Context(), hashes)
+	if err != nil {
+		bodies = map[string]string{}
+	}
+	fetchBudget := 8
+	resolveBody := func(e store.LicenseEvent) string {
+		if b, ok := bodies[e.ContentSHA256]; ok {
+			return b
+		}
+		if fetchBudget <= 0 {
+			return ""
+		}
+		fetchBudget--
+		b, ferr := fetchRawLicense(r.Context(), fr, e.CommitSHA, e.LicensePath)
+		if ferr != nil {
+			return ""
+		}
+		bodies[e.ContentSHA256] = b
+		_ = s.store.UpsertLicenseContent(r.Context(), e.ContentSHA256, b)
+		return b
+	}
+
+	// Events are newest-first. Diff each event against the next older event on
+	// the same license path (the scanner only records content changes, so every
+	// adjacent same-path pair genuinely differs).
+	diffByIndex := map[int][]license.DiffLine{}
+	newerIdxByPath := map[string]int{}
+	for i, e := range events {
+		if prev, ok := newerIdxByPath[e.LicensePath]; ok {
+			newer := events[prev]
+			if newer.ContentSHA256 != e.ContentSHA256 {
+				nb := resolveBody(newer)
+				ob := resolveBody(e)
+				if nb != "" && ob != "" {
+					diffByIndex[prev] = license.DiffLines(ob, nb)
+				}
+			}
+		}
+		newerIdxByPath[e.LicensePath] = i
+	}
+
 	type eventView struct {
 		store.LicenseEvent
-		CommitURL string `json:"commit_url"`
-		FileURL   string `json:"file_url"`
+		CommitURL string             `json:"commit_url"`
+		FileURL   string             `json:"file_url"`
+		Diff      []license.DiffLine `json:"diff,omitempty"`
 	}
 	views := make([]eventView, 0, len(events))
-	for _, e := range events {
+	for i, e := range events {
 		e.SPDXID, e.MatchedLicense = license.NormalizeSPDX(e.SPDXID, e.MatchedLicense)
 		views = append(views, eventView{
 			LicenseEvent: e,
 			CommitURL:    forge.CommitURL(fr, e.CommitSHA),
 			FileURL:      forge.FileURL(fr, e.CommitSHA, e.LicensePath),
+			Diff:         diffByIndex[i],
 		})
 	}
 

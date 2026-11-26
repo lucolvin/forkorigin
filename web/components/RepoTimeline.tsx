@@ -22,6 +22,9 @@ export function RepoTimeline({ events }: RepoTimelineProps) {
         const label = licenseLabel(event);
         const transition = isLicenseTransition(events, index);
         const changed = transition.changed && transition.from && transition.to;
+        const diff = event.diff ?? [];
+        const added = diff.filter((l) => l.op === "+").length;
+        const removed = diff.filter((l) => l.op === "-").length;
 
         return (
           <div
@@ -78,6 +81,33 @@ export function RepoTimeline({ events }: RepoTimelineProps) {
               )}
               {event.is_rename && <span>· renamed</span>}
             </div>
+
+            {diff.length > 0 && (
+              <details className="diff">
+                <summary>
+                  diff vs previous
+                  <span className="diff-stat diff-stat-add">+{added}</span>
+                  <span className="diff-stat diff-stat-del">-{removed}</span>
+                </summary>
+                <pre className="diff-body">
+                  {diff.map((line, k) => (
+                    <span
+                      key={k}
+                      className={
+                        line.op === "+"
+                          ? "diff-line diff-add"
+                          : line.op === "-"
+                            ? "diff-line diff-del"
+                            : "diff-line diff-ctx"
+                      }
+                    >
+                      {line.op === " " ? " " : line.op} {line.text || " "}
+                      {"\n"}
+                    </span>
+                  ))}
+                </pre>
+              </details>
+            )}
           </div>
         );
       })}
