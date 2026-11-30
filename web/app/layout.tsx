@@ -35,9 +35,6 @@ export default function RootLayout({
         <header className="site-header">
           <div className="container header-inner">
             <Link href="/" className="logo">
-              <span className="logo-mark" aria-hidden="true">
-                ⑂
-              </span>
               <span className="logo-text">
                 fork<span className="logo-accent">origin</span>
               </span>
