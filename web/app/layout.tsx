@@ -33,17 +33,11 @@ export default function RootLayout({
   return (
     <html lang="en" className={jetbrainsMono.variable}>
       <body>
-        {/* Analytics: Umami (primary) + Plausible CE (evaluation), self-hosted on kalani */}
+        {/* Analytics: Umami (self-hosted on kalani) */}
         <Script
           defer
           src="https://analytics.forkorigin.dev/script.js"
           data-website-id="c4a099c9-678a-4f2e-b7b5-c36d7f3de540"
-          strategy="afterInteractive"
-        />
-        <Script
-          defer
-          data-domain="forkorigin.dev"
-          src="https://plausible.forkorigin.dev/js/script.js"
           strategy="afterInteractive"
         />
         <header className="site-header">
