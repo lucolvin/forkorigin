@@ -33,10 +33,10 @@ export default function RootLayout({
   return (
     <html lang="en" className={jetbrainsMono.variable}>
       <body>
-        {/* Analytics: Umami (self-hosted on kalani) */}
+        {/* Analytics: Umami (self-hosted on kalani, served at analytics.barelymetal.com) */}
         <Script
           defer
-          src="https://analytics.forkorigin.dev/script.js"
+          src="https://analytics.barelymetal.com/script.js"
           data-website-id="c4a099c9-678a-4f2e-b7b5-c36d7f3de540"
           strategy="afterInteractive"
         />
