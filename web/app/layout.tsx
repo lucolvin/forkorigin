@@ -33,13 +33,18 @@ export default function RootLayout({
   return (
     <html lang="en" className={jetbrainsMono.variable}>
       <body>
-        {/* Analytics: Umami (self-hosted on kalani, served at analytics.barelymetal.com) */}
-        <Script
-          defer
-          src="https://analytics.barelymetal.com/script.js"
-          data-website-id="c4a099c9-678a-4f2e-b7b5-c36d7f3de540"
-          strategy="afterInteractive"
-        />
+        {/* Analytics: Umami (self-hosted). Only loads when the deploy provides
+            both NEXT_PUBLIC_UMAMI_SRC and NEXT_PUBLIC_UMAMI_WEBSITE_ID, so forks
+            and local builds don't phone home to our instance. */}
+        {process.env.NEXT_PUBLIC_UMAMI_SRC &&
+          process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID && (
+            <Script
+              defer
+              src={process.env.NEXT_PUBLIC_UMAMI_SRC}
+              data-website-id={process.env.NEXT_PUBLIC_UMAMI_WEBSITE_ID}
+              strategy="afterInteractive"
+            />
+          )}
         <header className="site-header">
           <div className="container header-inner">
             <Link href="/" className="logo">

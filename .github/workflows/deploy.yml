@@ -41,7 +41,12 @@ jobs:
           - service: web
             context: ./web
             file: ./web/Dockerfile
-            build_args: NEXT_PUBLIC_API_URL=
+            # Umami vars are repo *variables* (not secrets), so forks that lack
+            # them build with empty values and ship no analytics.
+            build_args: |
+              NEXT_PUBLIC_API_URL=
+              NEXT_PUBLIC_UMAMI_SRC=${{ vars.NEXT_PUBLIC_UMAMI_SRC }}
+              NEXT_PUBLIC_UMAMI_WEBSITE_ID=${{ vars.NEXT_PUBLIC_UMAMI_WEBSITE_ID }}
           - service: licensee
             context: .
             file: deploy/Dockerfile.licensee
