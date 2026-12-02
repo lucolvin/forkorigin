@@ -150,6 +150,9 @@ func main() {
 				Name:          r.Name,
 				CloneURL:      r.CloneURL,
 				DefaultBranch: r.DefaultBranch,
+				// Carry the stored star count so the scan skips a redundant
+				// EnrichRepo core-API call for data we already have.
+				Stars: r.Stars,
 			})
 			if err != nil {
 				continue
@@ -171,6 +174,9 @@ func main() {
 				Name:          r.Name,
 				CloneURL:      r.CloneURL,
 				DefaultBranch: r.DefaultBranch,
+				// Carry the stored star count so the scan skips a redundant
+				// EnrichRepo core-API call for data we already have.
+				Stars: r.Stars,
 			})
 			if err != nil {
 				continue
