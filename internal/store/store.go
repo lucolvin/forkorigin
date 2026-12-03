@@ -25,20 +25,33 @@ type Repo struct {
 	CurrentSPDX    string     `json:"current_spdx,omitempty"`
 	CurrentLicense string     `json:"current_license,omitempty"`
 	Stars          *int       `json:"stars,omitempty"`
+	// RemovedAt is set when the repo is no longer reachable on its forge
+	// (deleted, renamed, or made private). Nil means currently reachable.
+	RemovedAt *time.Time `json:"removed_at,omitempty"`
+}
+
+// AvailabilityEvent is one entry in a repo's immutable reachability history:
+// it went dark ("removed") or came back ("restored").
+type AvailabilityEvent struct {
+	ID         uuid.UUID `json:"id"`
+	RepoID     uuid.UUID `json:"repo_id"`
+	Status     string    `json:"status"`
+	Detail     string    `json:"detail"`
+	ObservedAt time.Time `json:"observed_at"`
 }
 
 type LicenseEvent struct {
-	ID              uuid.UUID `json:"id"`
-	RepoID          uuid.UUID `json:"repo_id"`
-	CommitSHA       string    `json:"commit_sha"`
-	CommittedAt     time.Time `json:"committed_at"`
-	AuthorName      string    `json:"author_name"`
-	LicensePath     string    `json:"license_path"`
-	ContentSHA256   string    `json:"content_sha256"`
-	SPDXID          string    `json:"spdx_id"`
-	Confidence      float32   `json:"confidence"`
-	MatchedLicense  string    `json:"matched_license"`
-	IsRename        bool      `json:"is_rename"`
+	ID             uuid.UUID `json:"id"`
+	RepoID         uuid.UUID `json:"repo_id"`
+	CommitSHA      string    `json:"commit_sha"`
+	CommittedAt    time.Time `json:"committed_at"`
+	AuthorName     string    `json:"author_name"`
+	LicensePath    string    `json:"license_path"`
+	ContentSHA256  string    `json:"content_sha256"`
+	SPDXID         string    `json:"spdx_id"`
+	Confidence     float32   `json:"confidence"`
+	MatchedLicense string    `json:"matched_license"`
+	IsRename       bool      `json:"is_rename"`
 }
 
 type ScanRun struct {
@@ -126,6 +139,7 @@ func (s *Store) GetRepo(ctx context.Context, forge, owner, name string) (Repo, e
 	const q = `
 		SELECT r.id, r.forge, r.owner, r.name, r.clone_url, r.default_branch,
 		       r.last_scanned_at, r.scan_status, r.stars, r.created_at, r.updated_at,
+		       r.removed_at,
 		       COALESCE(le.spdx_id, ''), COALESCE(le.matched_license, '')
 		FROM repos r
 		LEFT JOIN LATERAL (
@@ -142,6 +156,7 @@ func (s *Store) GetRepo(ctx context.Context, forge, owner, name string) (Repo, e
 	err := s.pool.QueryRow(ctx, q, forge, owner, name).Scan(
 		&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
 		&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+		&r.RemovedAt,
 		&r.CurrentSPDX, &r.CurrentLicense,
 	)
 	r.Stars = intPtrFromNull(starsCol)
@@ -152,6 +167,136 @@ func (s *Store) UpdateRepoScanStatus(ctx context.Context, repoID uuid.UUID, stat
 	const q = `UPDATE repos SET scan_status = $2, last_scanned_at = $3, updated_at = NOW() WHERE id = $1`
 	_, err := s.pool.Exec(ctx, q, repoID, status, scannedAt)
 	return err
+}
+
+// MarkRepoRemoved records that a repo is no longer reachable on its forge
+// (a clone 404 — deleted, renamed, or made private; they are indistinguishable)
+// and takes it out of the scan rotation. It advances last_scanned_at so the
+// slow recheck sweep paces itself, and logs an availability event only on the
+// transition into "removed" so repeated rechecks don't spam the history.
+func (s *Store) MarkRepoRemoved(ctx context.Context, repoID uuid.UUID, detail string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var wasRemoved bool
+	if err := tx.QueryRow(ctx, `SELECT removed_at IS NOT NULL FROM repos WHERE id = $1`, repoID).Scan(&wasRemoved); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE repos
+		SET removed_at = COALESCE(removed_at, NOW()),
+		    scan_status = 'removed',
+		    last_scanned_at = NOW(),
+		    updated_at = NOW()
+		WHERE id = $1`, repoID); err != nil {
+		return err
+	}
+	if !wasRemoved {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO repo_availability_events (repo_id, status, detail) VALUES ($1, 'removed', $2)`,
+			repoID, detail); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// MarkRepoRestored clears the removed flag when a previously-removed repo is
+// reachable again (e.g. a private repo made public once more), logging the
+// restoration. A no-op if the repo was not marked removed.
+func (s *Store) MarkRepoRestored(ctx context.Context, repoID uuid.UUID) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var wasRemoved bool
+	if err := tx.QueryRow(ctx, `SELECT removed_at IS NOT NULL FROM repos WHERE id = $1`, repoID).Scan(&wasRemoved); err != nil {
+		return err
+	}
+	if !wasRemoved {
+		return tx.Commit(ctx)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE repos SET removed_at = NULL, updated_at = NOW() WHERE id = $1`, repoID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO repo_availability_events (repo_id, status, detail) VALUES ($1, 'restored', '')`,
+		repoID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// ListAvailabilityEvents returns a repo's reachability history, newest first.
+func (s *Store) ListAvailabilityEvents(ctx context.Context, repoID uuid.UUID) ([]AvailabilityEvent, error) {
+	const q = `
+		SELECT id, repo_id, status, detail, observed_at
+		FROM repo_availability_events
+		WHERE repo_id = $1
+		ORDER BY observed_at DESC
+	`
+	rows, err := s.pool.Query(ctx, q, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var events []AvailabilityEvent
+	for rows.Next() {
+		var e AvailabilityEvent
+		if err := rows.Scan(&e.ID, &e.RepoID, &e.Status, &e.Detail, &e.ObservedAt); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	if events == nil {
+		events = []AvailabilityEvent{}
+	}
+	return events, rows.Err()
+}
+
+// ListRemovedReposToRecheck returns removed repos last checked before the
+// cutoff, so a slow pass can see whether a renamed/privated repo has come back.
+func (s *Store) ListRemovedReposToRecheck(ctx context.Context, lastCheckedBefore time.Time, limit int) ([]Repo, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	const q = `
+		SELECT id, forge, owner, name, clone_url, default_branch, last_scanned_at, scan_status, stars, created_at, updated_at
+		FROM repos
+		WHERE removed_at IS NOT NULL
+		  AND (last_scanned_at IS NULL OR last_scanned_at < $1)
+		ORDER BY last_scanned_at NULLS FIRST
+		LIMIT $2
+	`
+	rows, err := s.pool.Query(ctx, q, lastCheckedBefore, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var repos []Repo
+	for rows.Next() {
+		var r Repo
+		var starsCol sql.NullInt32
+		if err := rows.Scan(
+			&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
+			&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		r.Stars = intPtrFromNull(starsCol)
+		repos = append(repos, r)
+	}
+	if repos == nil {
+		repos = []Repo{}
+	}
+	return repos, rows.Err()
 }
 
 func (s *Store) StartScanRun(ctx context.Context, repoID uuid.UUID) (uuid.UUID, error) {
@@ -269,7 +414,8 @@ func (s *Store) ListReposNeedingRescan(ctx context.Context, olderThan time.Time)
 	const q = `
 		SELECT id, forge, owner, name, clone_url, default_branch, last_scanned_at, scan_status, stars, created_at, updated_at
 		FROM repos
-		WHERE last_scanned_at IS NULL OR last_scanned_at < $1
+		WHERE removed_at IS NULL
+		  AND (last_scanned_at IS NULL OR last_scanned_at < $1)
 		ORDER BY last_scanned_at NULLS FIRST
 	`
 	rows, err := s.pool.Query(ctx, q, olderThan)
@@ -300,10 +446,11 @@ func (s *Store) ListReposNeedingReclassification(ctx context.Context) ([]Repo, e
 		       r.last_scanned_at, r.scan_status, r.stars, r.created_at, r.updated_at
 		FROM repos r
 		JOIN license_events le ON le.repo_id = r.id
-		WHERE le.spdx_id = 'NOASSERTION'
+		WHERE r.removed_at IS NULL
+		  AND (le.spdx_id = 'NOASSERTION'
 		   OR le.spdx_id ILIKE 'License:%'
 		   OR le.matched_license ILIKE 'License:%'
-		   OR (le.confidence > 0 AND le.confidence < 80 AND le.spdx_id = 'NOASSERTION')
+		   OR (le.confidence > 0 AND le.confidence < 80 AND le.spdx_id = 'NOASSERTION'))
 		ORDER BY r.owner, r.name
 	`
 	rows, err := s.pool.Query(ctx, q)
@@ -450,11 +597,11 @@ func (s *Store) GetMetrics(ctx context.Context) (Metrics, error) {
 }
 
 type SearchParams struct {
-	Query  string
-	SPDX   string
-	Forge  string
-	Page   int
-	Limit  int
+	Query string
+	SPDX  string
+	Forge string
+	Page  int
+	Limit int
 }
 
 func (s *Store) SearchRepos(ctx context.Context, p SearchParams) ([]Repo, int, error) {
@@ -504,6 +651,7 @@ func (s *Store) SearchRepos(ctx context.Context, p SearchParams) ([]Repo, int, e
 	listQ := fmt.Sprintf(`
 		SELECT r.id, r.forge, r.owner, r.name, r.clone_url, r.default_branch,
 		       r.last_scanned_at, r.scan_status, r.stars, r.created_at, r.updated_at,
+		       r.removed_at,
 		       COALESCE(le.spdx_id, ''), COALESCE(le.matched_license, '')
 		FROM repos r
 		LEFT JOIN LATERAL (
@@ -528,6 +676,7 @@ func (s *Store) SearchRepos(ctx context.Context, p SearchParams) ([]Repo, int, e
 		if err := rows.Scan(
 			&r.ID, &r.Forge, &r.Owner, &r.Name, &r.CloneURL, &r.DefaultBranch,
 			&r.LastScannedAt, &r.ScanStatus, &starsCol, &r.CreatedAt, &r.UpdatedAt,
+			&r.RemovedAt,
 			&r.CurrentSPDX, &r.CurrentLicense,
 		); err != nil {
 			return nil, 0, err
@@ -627,7 +776,7 @@ func (s *Store) ListReposMissingStars(ctx context.Context, limit int) ([]Repo, e
 	const q = `
 		SELECT id, forge, owner, name, clone_url, default_branch, last_scanned_at, scan_status, stars, created_at, updated_at
 		FROM repos
-		WHERE forge = 'github' AND stars IS NULL
+		WHERE forge = 'github' AND stars IS NULL AND removed_at IS NULL
 		ORDER BY updated_at DESC
 		LIMIT $1
 	`

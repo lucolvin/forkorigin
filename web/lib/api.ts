@@ -15,6 +15,17 @@ export type Repo = {
   current_spdx?: string;
   current_license?: string;
   stars?: number;
+  // Set when the repo is no longer reachable on its forge (deleted, renamed,
+  // or made private). Absent means currently reachable.
+  removed_at?: string;
+};
+
+export type AvailabilityEvent = {
+  id: string;
+  repo_id: string;
+  status: "removed" | "restored";
+  detail: string;
+  observed_at: string;
 };
 
 export type LicenseEvent = {
@@ -84,9 +95,11 @@ export function getRepo(forge: string, owner: string, name: string) {
 }
 
 export function getTimeline(forge: string, owner: string, name: string) {
-  return fetchJSON<{ repo: Repo; events: LicenseEvent[] }>(
-    `/api/v1/repos/${forge}/${owner}/${name}/timeline`
-  );
+  return fetchJSON<{
+    repo: Repo;
+    events: LicenseEvent[];
+    availability?: AvailabilityEvent[];
+  }>(`/api/v1/repos/${forge}/${owner}/${name}/timeline`);
 }
 
 export function getStats() {

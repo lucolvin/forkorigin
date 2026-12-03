@@ -710,6 +710,38 @@ code {
   align-items: center;
 }
 
+/* Availability markers (repo removed from / restored to public view). */
+.commit--removed {
+  background: rgba(255, 82, 82, 0.06);
+  border-left: 2px solid var(--red);
+}
+
+.commit--restored {
+  background: rgba(63, 185, 80, 0.06);
+  border-left: 2px solid var(--green);
+}
+
+.commit--removed .commit-flag {
+  background: var(--red);
+  color: #fff;
+}
+
+.commit--restored .commit-flag {
+  background: var(--green);
+  color: #000;
+}
+
+.repo-removed-note {
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.8rem;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: rgba(255, 82, 82, 0.08);
+  border-left: 2px solid var(--red);
+  border-radius: 2px;
+}
+
 /* ---------- Sections / misc ---------- */
 .home-recent {
   margin-top: 2rem;

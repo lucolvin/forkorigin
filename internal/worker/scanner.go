@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -18,13 +19,13 @@ import (
 )
 
 type Scanner struct {
-	store        *store.Store
-	gitscan      *gitscan.Scanner
-	detector     *license.Detector
-	expander     *seeds.Expander
-	cloneDir     string
-	githubToken  string
-	log          *slog.Logger
+	store       *store.Store
+	gitscan     *gitscan.Scanner
+	detector    *license.Detector
+	expander    *seeds.Expander
+	cloneDir    string
+	githubToken string
+	log         *slog.Logger
 }
 
 func NewScanner(st *store.Store, detector *license.Detector, expander *seeds.Expander, cloneDir, githubToken string, log *slog.Logger) *Scanner {
@@ -95,9 +96,27 @@ func (s *Scanner) HandleScanRepo(ctx context.Context, t *asynq.Task) error {
 
 	repoDir, cleanup, err := gitscan.TempClone(ctx, s.cloneDir, forge.CloneURLWithToken(repoRef.CloneURL, s.githubToken))
 	if err != nil {
+		// A 404-class clone failure means the repo is no longer reachable
+		// (deleted, renamed, or made private). That's a permanent state, not a
+		// transient error: record it as part of the repo's history, take it out
+		// of the scan rotation, and ack the task so it doesn't retry pointlessly.
+		if errors.Is(err, gitscan.ErrRepoNotFound) {
+			if merr := s.store.MarkRepoRemoved(ctx, dbRepo.ID, "clone returned not found"); merr != nil {
+				s.log.Warn("mark removed failed", "repo", forge.Slug(repoRef), "err", merr)
+			}
+			_ = s.store.FinishScanRun(ctx, runID, "removed", nil)
+			s.log.Info("repo no longer reachable; marked removed", "repo", forge.Slug(repoRef))
+			return nil
+		}
 		return s.failRun(ctx, runID, dbRepo.ID, err)
 	}
 	defer cleanup()
+
+	// The clone succeeded, so the repo is reachable. If it was previously marked
+	// removed (e.g. was private, now public again), record the restoration.
+	if err := s.store.MarkRepoRestored(ctx, dbRepo.ID); err != nil {
+		s.log.Warn("mark restored failed", "repo", forge.Slug(repoRef), "err", err)
+	}
 
 	paths := forge.DefaultLicensePaths
 	entries, blobs, err := gitscan.ScanRepo(ctx, repoDir, paths, nil)

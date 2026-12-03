@@ -19,7 +19,7 @@ export default async function RepoPage({
     notFound();
   }
 
-  const { repo, events } = data;
+  const { repo, events, availability } = data;
   const currentLicense = displayLicense(
     repo.current_spdx ?? "",
     repo.current_license
@@ -71,6 +71,14 @@ export default async function RepoPage({
           )}
         </div>
 
+        {repo.removed_at && (
+          <p className="repo-removed-note">
+            This repository is no longer public — removed{" "}
+            {formatDate(repo.removed_at)} (deleted, renamed, or made private). Its
+            license history is kept here for reference.
+          </p>
+        )}
+
         {repo.last_scanned_at && (
           <p className="repo-meta">
             Last scanned {formatDate(repo.last_scanned_at)}
@@ -80,7 +88,7 @@ export default async function RepoPage({
 
       <section>
         <h2>License timeline</h2>
-        <RepoTimeline events={events} />
+        <RepoTimeline events={events} availability={availability} />
       </section>
 
       <p>

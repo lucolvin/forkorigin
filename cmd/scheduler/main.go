@@ -186,9 +186,37 @@ func main() {
 			}
 		}
 
+		// Slowly re-check repos we previously marked "removed" (deleted, renamed,
+		// or made private) in case a privated repo has been made public again.
+		// Kept to a small batch on a long per-repo interval since removed repos
+		// rarely return, so it never crowds out live scanning.
+		recheckCutoff := time.Now().Add(-time.Duration(cfg.RemovedRecheckDays) * 24 * time.Hour)
+		removed, err := st.ListRemovedReposToRecheck(ctx, recheckCutoff, cfg.RemovedRecheckBatch)
+		if err != nil {
+			log.Error("list removed repos failed", "err", err)
+		} else {
+			for _, r := range removed {
+				task, err := queue.NewScanRepoTask(queue.ScanRepoPayload{
+					Forge:         r.Forge,
+					Owner:         r.Owner,
+					Name:          r.Name,
+					CloneURL:      r.CloneURL,
+					DefaultBranch: r.DefaultBranch,
+					Stars:         r.Stars,
+				})
+				if err != nil {
+					continue
+				}
+				if _, err := client.Enqueue(task, asynq.Queue("default"), asynq.Unique(1*time.Hour)); err == nil {
+					enqueued++
+				}
+			}
+		}
+
 		log.Info("maintenance cycle done",
 			"stale", len(stale),
 			"reclassify", len(reclassify),
+			"recheck_removed", len(removed),
 			"enqueued", enqueued,
 		)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,20 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrRepoNotFound means the remote is no longer reachable: deleted, renamed, or
+// made private. A clone 404 cannot tell these apart, so callers should treat it
+// as "removed from public view" rather than "deleted".
+var ErrRepoNotFound = errors.New("repository not reachable (deleted, renamed, or made private)")
+
+// cloneSaysNotFound reports whether git's clone output is a 404-class failure.
+// It is deliberately narrow so transient/auth errors still retry normally.
+func cloneSaysNotFound(out string) bool {
+	s := strings.ToLower(out)
+	return strings.Contains(s, "repository not found") ||
+		strings.Contains(s, "http 404") ||
+		strings.Contains(s, "error: 404")
+}
 
 type CommitEntry struct {
 	SHA         string
@@ -172,6 +187,9 @@ func TempClone(ctx context.Context, cloneDir, cloneURL string) (string, func(), 
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		cleanup()
+		if cloneSaysNotFound(string(out)) {
+			return "", nil, fmt.Errorf("git clone: %w: %s", ErrRepoNotFound, string(out))
+		}
 		return "", nil, fmt.Errorf("git clone: %w: %s", err, string(out))
 	}
 	return dir, cleanup, nil

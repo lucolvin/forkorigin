@@ -236,10 +236,16 @@ func (s *Server) getTimeline(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	availability, err := s.store.ListAvailabilityEvents(r.Context(), repo.ID)
+	if err != nil {
+		availability = []store.AvailabilityEvent{}
+	}
+
 	normalizeRepoLicense(&repo)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"repo":   repo,
-		"events": views,
+		"repo":         repo,
+		"events":       views,
+		"availability": availability,
 	})
 }
 
