@@ -2,10 +2,11 @@
 # piece you scale (replicas) or autoscale off queue depth. 2 replicas so work
 # spreads across both agent nodes.
 #
-# Clones are bare + treeless and deleted right after each scan, so the scratch
-# dir is a disk-backed emptyDir with a cap (NOT the 16 GiB RAM tmpfs the compose
-# used - these VMs are small). A clone that would exceed the cap just fails and
-# is retried later.
+# Clones are bare + treeless and deleted right after each scan. Scratch lives on
+# the compute node's large data disk via hostPath (not a small root-disk
+# emptyDir, whose 6Gi cap got pods evicted when a big repo's clone exceeded it).
+# Workers are pinned to the compute node (nodeSelector below), so the hostPath is
+# stable; a new compute node needs this path to exist there too.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -50,5 +51,6 @@ spec:
             - { name: scratch, mountPath: /scratch }
       volumes:
         - name: scratch
-          emptyDir:
-            sizeLimit: 6Gi
+          hostPath:
+            path: /mnt/user/appdata/forkorigin-k8s-scratch
+            type: DirectoryOrCreate
