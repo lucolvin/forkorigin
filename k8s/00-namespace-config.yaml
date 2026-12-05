@@ -1,0 +1,26 @@
+# forkorigin on Kubernetes - namespace + non-secret config.
+#
+# Secrets (DB password, DATABASE_URL, GITHUB_TOKEN) and the config-maps built
+# from files (migrations, seeds) are created imperatively by deploy.sh so no
+# credential is ever committed. See k8s/README.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: forkorigin
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forkorigin-config
+  namespace: forkorigin
+data:
+  REDIS_URL: "redis://redis:6379/0"
+  LICENSEE_URL: "http://licensee:3000"
+  # scheduler knobs (mirror of the compose defaults)
+  SEEDS_PATH: "/app/seeds/curated.yaml"
+  SCAN_INTERVAL: "6h"
+  RESCAN_TTL_DAYS: "7"
+  DISCOVER_ENABLED: "true"
+  DISCOVER_QUERY: "stars:>100"
+  DISCOVER_WINDOW_DAYS: "7"
+  DISCOVER_INTERVAL: "2m"

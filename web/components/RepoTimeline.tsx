@@ -20,7 +20,7 @@ function AvailabilityRow({ event }: { event: AvailabilityEvent }) {
       <div className="commit-msg">
         <span className="lic">
           {removed
-            ? "Repository no longer public — deleted, renamed, or made private"
+            ? "Repository no longer public: deleted, renamed, or made private"
             : "Repository public again"}
         </span>
       </div>

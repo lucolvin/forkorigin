@@ -170,7 +170,7 @@ func (s *Store) UpdateRepoScanStatus(ctx context.Context, repoID uuid.UUID, stat
 }
 
 // MarkRepoRemoved records that a repo is no longer reachable on its forge
-// (a clone 404 — deleted, renamed, or made private; they are indistinguishable)
+// (a clone 404: deleted, renamed, or made private; they are indistinguishable)
 // and takes it out of the scan rotation. It advances last_scanned_at so the
 // slow recheck sweep paces itself, and logs an availability event only on the
 // transition into "removed" so repeated rechecks don't spam the history.

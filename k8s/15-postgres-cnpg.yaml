@@ -1,0 +1,49 @@
+# HA Postgres via the CloudNativePG operator: a 3-instance cluster (1 primary +
+# 2 hot standbys) with automatic failover. Required pod anti-affinity spreads
+# the instances one-per-node across the nodes labelled cnpg=true (the two Chopper
+# agents + kalani), so losing any single node - kalani included - leaves a
+# surviving majority and the operator promotes a standby.
+#
+# The app user + superuser secrets (forkorigin-db-app, forkorigin-db-superuser)
+# are created imperatively by migrate-cutover.sh. Clients use the -rw Service
+# (always points at the current primary): forkorigin-db-rw:5432.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: forkorigin-db
+  namespace: forkorigin
+spec:
+  # 2 instances (primary + hot standby) with automatic failover, pinned to the
+  # two Chopper agent VMs (idle, off kalani) so the DB survives kalani going
+  # down and isn't fighting kalani's HDD/load for startup.
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.4
+  primaryUpdateStrategy: unsupervised
+
+  # CNPG auto-generates the app secret "forkorigin-db-app" (username, password,
+  # and a ready-made "uri" key) - no credentials pass through any command.
+  bootstrap:
+    initdb:
+      database: forkorigin
+      owner: forkorigin
+
+  storage:
+    size: 6Gi
+    storageClass: local-path
+
+  # Keep all DB instances on the designated nodes, one per node.
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+    nodeSelector:
+      cnpg: "true"
+
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1536Mi }
+
+  postgresql:
+    parameters:
+      max_connections: "200"
+      shared_buffers: "256MB"

@@ -1,0 +1,54 @@
+# worker: the scan consumer. Stateless and horizontally scalable - this is the
+# piece you scale (replicas) or autoscale off queue depth. 2 replicas so work
+# spreads across both agent nodes.
+#
+# Clones are bare + treeless and deleted right after each scan, so the scratch
+# dir is a disk-backed emptyDir with a cap (NOT the 16 GiB RAM tmpfs the compose
+# used - these VMs are small). A clone that would exceed the cap just fails and
+# is retried later.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: forkorigin
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      # Clone-heavy work belongs on kalani (the big compute node), not the small
+      # DB-hosting agent VMs. If kalani goes down the crawl pauses, but the site
+      # (web/api/DB) stays up - which is the availability that matters.
+      nodeSelector:
+        role: compute
+      containers:
+        - name: worker
+          image: IMAGE_PREFIX-worker:IMAGE_TAG
+          env:
+            - { name: GIT_TERMINAL_PROMPT, value: "0" }
+            - { name: WORKER_CONCURRENCY, value: "6" }
+            - { name: CLONE_DIR, value: /scratch/clones }
+            - name: DB_USER
+              valueFrom: { secretKeyRef: { name: forkorigin-db-app, key: username } }
+            - name: DB_PASS
+              valueFrom: { secretKeyRef: { name: forkorigin-db-app, key: password } }
+            - name: DATABASE_URL
+              value: "postgres://$(DB_USER):$(DB_PASS)@forkorigin-db-rw:5432/forkorigin?sslmode=require"
+            - name: GITHUB_TOKEN
+              valueFrom: { secretKeyRef: { name: forkorigin-secrets, key: GITHUB_TOKEN } }
+          envFrom:
+            - configMapRef: { name: forkorigin-config }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 2Gi }
+          volumeMounts:
+            - { name: scratch, mountPath: /scratch }
+      volumes:
+        - name: scratch
+          emptyDir:
+            sizeLimit: 6Gi

@@ -1,0 +1,66 @@
+# api: the Go HTTP API (serves /api/v1/* and /health).
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: forkorigin
+spec:
+  selector:
+    app: api
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: forkorigin
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      # Spread the replicas across nodes so one node dying can't take out the
+      # whole API tier.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: { app: api }
+      containers:
+        - name: api
+          image: IMAGE_PREFIX-api:IMAGE_TAG
+          env:
+            - { name: API_ADDR, value: ":8080" }
+            # Point at the CloudNativePG primary (-rw). Credentials come from the
+            # operator-managed app secret; the URL is assembled via env expansion.
+            - name: DB_USER
+              valueFrom: { secretKeyRef: { name: forkorigin-db-app, key: username } }
+            - name: DB_PASS
+              valueFrom: { secretKeyRef: { name: forkorigin-db-app, key: password } }
+            - name: DATABASE_URL
+              value: "postgres://$(DB_USER):$(DB_PASS)@forkorigin-db-rw:5432/forkorigin?sslmode=require"
+          envFrom:
+            - configMapRef: { name: forkorigin-config }
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /health, port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }

@@ -73,7 +73,7 @@ export default async function RepoPage({
 
         {repo.removed_at && (
           <p className="repo-removed-note">
-            This repository is no longer public — removed{" "}
+            This repository is no longer public, removed{" "}
             {formatDate(repo.removed_at)} (deleted, renamed, or made private). Its
             license history is kept here for reference.
           </p>

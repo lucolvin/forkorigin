@@ -1,0 +1,42 @@
+# scheduler: enqueues rescans + discovery. Singleton (never run two). Recreate
+# strategy so a rollout never briefly runs a second copy. Seeds come from the
+# forkorigin-seeds ConfigMap built by deploy.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scheduler
+  namespace: forkorigin
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app: scheduler
+  template:
+    metadata:
+      labels:
+        app: scheduler
+    spec:
+      containers:
+        - name: scheduler
+          image: IMAGE_PREFIX-scheduler:IMAGE_TAG
+          env:
+            - name: DB_USER
+              valueFrom: { secretKeyRef: { name: forkorigin-db-app, key: username } }
+            - name: DB_PASS
+              valueFrom: { secretKeyRef: { name: forkorigin-db-app, key: password } }
+            - name: DATABASE_URL
+              value: "postgres://$(DB_USER):$(DB_PASS)@forkorigin-db-rw:5432/forkorigin?sslmode=require"
+            - name: GITHUB_TOKEN
+              valueFrom: { secretKeyRef: { name: forkorigin-secrets, key: GITHUB_TOKEN } }
+          envFrom:
+            - configMapRef: { name: forkorigin-config }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: seeds, mountPath: /app/seeds, readOnly: true }
+      volumes:
+        - name: seeds
+          configMap:
+            name: forkorigin-seeds
